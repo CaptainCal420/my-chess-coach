@@ -114,6 +114,7 @@ const el = {
   evalFillWhite: document.getElementById('evalFillWhite'),
   evalScoreLabel: document.getElementById('evalScoreLabel'),
   chessboard: document.getElementById('chessboard'),
+  pieceAnimLayer: document.getElementById('pieceAnimLayer'),
   telestratorLayer: document.getElementById('telestratorLayer'),
   boardWrap: document.getElementById('boardWrap'),
   btnFirst: document.getElementById('btnFirst'),
@@ -565,8 +566,139 @@ async function startNarration() {
   el.btnNarrate.textContent = '🎙️ Narrate Game';
 }
 
-// --- Clean Arrow-Free Board Renderer ---
-function renderBoard() {
+let animCleanTimer = null;
+let sfxAudioCtx = null;
+
+function playWoodMoveSound(type = 'move') {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sfxAudioCtx) sfxAudioCtx = new AudioCtx();
+    if (sfxAudioCtx.state === 'suspended') sfxAudioCtx.resume().catch(() => {});
+
+    const now = sfxAudioCtx.currentTime;
+    const osc = sfxAudioCtx.createOscillator();
+    const gain = sfxAudioCtx.createGain();
+    osc.type = type === 'capture' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(type === 'capture' ? 240 : 175, now);
+    osc.frequency.exponentialRampToValueAtTime(type === 'capture' ? 75 : 58, now + 0.065);
+    gain.gain.setValueAtTime(type === 'capture' ? 0.16 : 0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain);
+    gain.connect(sfxAudioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  } catch {
+    // ignore sound errors before user gesture
+  }
+}
+
+function sqToGridPos(sq) {
+  const file = sq.charCodeAt(0) - 97;
+  const rank = 8 - Number(sq[1]);
+  const col = state.flipped ? 7 - file : file;
+  const row = state.flipped ? 7 - rank : rank;
+  return { col, row };
+}
+
+function clearPieceAnimations() {
+  if (animCleanTimer) {
+    clearTimeout(animCleanTimer);
+    animCleanTimer = null;
+  }
+  if (el.pieceAnimLayer) el.pieceAnimLayer.innerHTML = '';
+  el.chessboard?.querySelectorAll('.piece.piece-in-flight').forEach((p) => p.classList.remove('piece-in-flight'));
+}
+
+/**
+ * Build slide descriptors for a single-ply move (forward or backward),
+ * including simultaneous King + Rook slides on castling and fading captured piece ghosts.
+ */
+function buildMoveAnimations(moveEntry, reverse = false) {
+  if (!moveEntry) return { slides: [], ghost: null };
+  const fromSq = reverse ? moveEntry.to : moveEntry.from;
+  const toSq = reverse ? moveEntry.from : moveEntry.to;
+  const pieceKey = `${moveEntry.color}${moveEntry.piece}`;
+  const slides = [{ from: fromSq, to: toSq, pieceKey }];
+
+  // Also slide the rook on castling!
+  if (moveEntry.san === 'O-O' || moveEntry.san === 'O-O-O') {
+    const rank = moveEntry.color === 'w' ? '1' : '8';
+    const rFrom = moveEntry.san === 'O-O' ? `h${rank}` : `a${rank}`;
+    const rTo = moveEntry.san === 'O-O' ? `f${rank}` : `d${rank}`;
+    slides.push({
+      from: reverse ? rTo : rFrom,
+      to: reverse ? rFrom : rTo,
+      pieceKey: `${moveEntry.color}r`
+    });
+  }
+
+  let ghost = null;
+  if (!reverse && moveEntry.captured) {
+    const oppColor = moveEntry.color === 'w' ? 'b' : 'w';
+    ghost = { sq: moveEntry.to, pieceKey: `${oppColor}${moveEntry.captured}` };
+  }
+
+  return { slides, ghost };
+}
+
+function runPieceAnimations({ slides = [], ghost = null } = {}) {
+  clearPieceAnimations();
+  if (!el.pieceAnimLayer || !slides.length) return;
+
+  const hiddenEls = [];
+  for (const s of slides) {
+    const destSq = el.chessboard?.querySelector(`.square[data-square="${s.to}"] .piece`);
+    if (destSq) {
+      destSq.classList.add('piece-in-flight');
+      hiddenEls.push(destSq);
+    }
+  }
+
+  if (ghost) {
+    const gPos = sqToGridPos(ghost.sq);
+    const gWrap = document.createElement('div');
+    gWrap.className = 'captured-ghost';
+    gWrap.style.left = `${gPos.col * 12.5}%`;
+    gWrap.style.top = `${gPos.row * 12.5}%`;
+    gWrap.innerHTML = `<div class="piece">${PIECE_SVG[ghost.pieceKey] || ''}</div>`;
+    el.pieceAnimLayer.appendChild(gWrap);
+  }
+
+  const flyers = [];
+  for (const s of slides) {
+    const p1 = sqToGridPos(s.from);
+    const p2 = sqToGridPos(s.to);
+    const flyer = document.createElement('div');
+    flyer.className = 'flying-piece';
+    flyer.style.left = `${p1.col * 12.5}%`;
+    flyer.style.top = `${p1.row * 12.5}%`;
+    flyer.style.transform = 'translate(0%, 0%)';
+    flyer.innerHTML = `<div class="piece">${PIECE_SVG[s.pieceKey] || ''}</div>`;
+    el.pieceAnimLayer.appendChild(flyer);
+    flyers.push({ flyer, dxPct: (p2.col - p1.col) * 100, dyPct: (p2.row - p1.row) * 100 });
+  }
+
+  // Trigger GPU slide on next animation frame
+  requestAnimationFrame(() => {
+    for (const f of flyers) {
+      f.flyer.style.transform = `translate(${f.dxPct}%, ${f.dyPct}%)`;
+      f.flyer.classList.add('settled');
+    }
+  });
+
+  playWoodMoveSound(ghost ? 'capture' : 'move');
+
+  animCleanTimer = setTimeout(() => {
+    for (const p of hiddenEls) p.classList.remove('piece-in-flight');
+    if (el.pieceAnimLayer) el.pieceAnimLayer.innerHTML = '';
+    animCleanTimer = null;
+  }, 390);
+}
+
+// --- Clean Board Renderer ---
+function renderBoard(animSpec = null) {
+  clearPieceAnimations();
   const fen = getDisplayFen();
   const chess = new Chess(fen);
   const board = chess.board();
@@ -659,6 +791,9 @@ function renderBoard() {
   renderEvalBar();
   renderPlayerStrips(board);
   renderTelestrator();
+  if (animSpec && animSpec.slides?.length) {
+    runPieceAnimations(animSpec);
+  }
 }
 
 function renderEvalBar() {
@@ -886,8 +1021,10 @@ function jumpToPly(ply, { keepPlaying = false, keepNarrating = false } = {}) {
   if (!state.analysis) return;
   if (!keepPlaying) stopAutoPlay();
   if (!keepNarrating) stopNarration();
+  const prevPly = state.ply;
+  const nextPly = Math.max(0, Math.min(state.analysis.moves.length, ply));
   state.freeBrowse = true;
-  state.ply = Math.max(0, Math.min(state.analysis.moves.length, ply));
+  state.ply = nextPly;
   if (el.moveSlider) el.moveSlider.value = String(state.ply);
   state.customBoardFen = null;
   state.selectedSquare = null;
@@ -896,7 +1033,15 @@ function jumpToPly(ply, { keepPlaying = false, keepNarrating = false } = {}) {
   el.wtLineBar?.classList.add('hidden');
   el.wtReturnLineBtn?.classList.add('hidden');
 
-  renderBoard();
+  // Smoothly slide pieces on single-ply forward or backward steps!
+  let animSpec = null;
+  if (nextPly === prevPly + 1 && nextPly > 0) {
+    animSpec = buildMoveAnimations(state.analysis.moves[nextPly - 1], false);
+  } else if (nextPly === prevPly - 1 && prevPly > 0) {
+    animSpec = buildMoveAnimations(state.analysis.moves[prevPly - 1], true);
+  }
+
+  renderBoard(animSpec);
   renderEvalGraph();
   renderCurrentMoveNote();
   highlightActiveMoveRow();
@@ -1104,7 +1249,10 @@ async function evaluateUserAttempt(chessBefore, moveObj) {
   state.selectedSquare = null;
   state.hintSquare = null;
   state.customBoardFen = afterBoard.fen();
-  renderBoard();
+  renderBoard({
+    slides: [{ from: moveObj.from, to: moveObj.to, pieceKey: `${moveObj.color}${moveObj.piece}` }],
+    ghost: moveObj.captured ? { sq: moveObj.to, pieceKey: `${moveObj.color === 'w' ? 'b' : 'w'}${moveObj.captured}` } : null
+  });
 
   const feedbackEl = state.activeTab === 'walkthrough' ? el.wtFeedback : el.drillFeedback;
   feedbackEl.className = 'feedback-box';

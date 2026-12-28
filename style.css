@@ -521,6 +521,70 @@ body {
   display: block;
 }
 
+.piece.piece-in-flight {
+  opacity: 0;
+}
+
+/* Smooth GPU-accelerated sliding piece overlay */
+.piece-anim-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  overflow: hidden;
+}
+
+.flying-piece {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 2;
+}
+
+.flying-piece .piece {
+  width: 87%;
+  height: 87%;
+  filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.52));
+  transform: scale(1.08);
+  transition: transform 0.36s ease;
+}
+
+.flying-piece.settled .piece {
+  transform: scale(1);
+}
+
+.captured-ghost {
+  position: absolute;
+  width: 12.5%;
+  height: 12.5%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  animation: ghostCaptureFade 0.28s ease-out forwards;
+}
+
+.captured-ghost .piece {
+  width: 87%;
+  height: 87%;
+}
+
+@keyframes ghostCaptureFade {
+  0% {
+    opacity: 0.92;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+}
+
 .coord-rank {
   position: absolute;
   top: 2px;
