@@ -36,6 +36,8 @@ const state = {
   wtLineIndex: -1, // -1 = not viewing PV line
   freeBrowse: false, // true whenever user scrubs/steps through full game moves
   playTimer: null,
+  narrating: false,
+  narrationToken: 0,
   currentGameIndex: 0,
 
   drillIndex: 0,
@@ -86,6 +88,12 @@ const el = {
   btnPlay: document.getElementById('btnPlay'),
   btnNext: document.getElementById('btnNext'),
   btnLast: document.getElementById('btnLast'),
+  btnNarrate: document.getElementById('btnNarrate'),
+  btnStopNarration: document.getElementById('btnStopNarration'),
+  narrationBanner: document.getElementById('narrationBanner'),
+  narrationAvatar: document.getElementById('narrationAvatar'),
+  narrationKicker: document.getElementById('narrationKicker'),
+  narrationLine: document.getElementById('narrationLine'),
   btnFlip: document.getElementById('btnFlip'),
   moveSlider: document.getElementById('moveSlider'),
   moveCounterLabel: document.getElementById('moveCounterLabel'),
@@ -171,30 +179,40 @@ function stopCalicoAudio() {
     state.activeAudio = null;
   }
   if (el.calicoAvatar) el.calicoAvatar.classList.remove('speaking');
+  if (el.narrationAvatar) el.narrationAvatar.classList.remove('speaking');
 }
 
 function playCalicoClip(clipKey, { force = false } = {}) {
-  if ((!state.voiceEnabled && !force) || !clipKey) return;
+  if ((!state.voiceEnabled && !force) || !clipKey) return Promise.resolve();
   stopCalicoAudio();
-  try {
-    const audio = new Audio(`./audio/calico/${clipKey}.mp3`);
-    state.activeAudio = audio;
-    if (el.calicoAvatar) el.calicoAvatar.classList.add('speaking');
-    const clear = () => {
-      if (state.activeAudio === audio) {
-        state.activeAudio = null;
-        if (el.calicoAvatar) el.calicoAvatar.classList.remove('speaking');
+  return new Promise((resolve) => {
+    try {
+      const audio = new Audio(`./audio/calico/${clipKey}.mp3`);
+      state.activeAudio = audio;
+      if (el.calicoAvatar) el.calicoAvatar.classList.add('speaking');
+      if (el.narrationAvatar) el.narrationAvatar.classList.add('speaking');
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        if (state.activeAudio === audio) {
+          state.activeAudio = null;
+          if (el.calicoAvatar) el.calicoAvatar.classList.remove('speaking');
+          if (el.narrationAvatar) el.narrationAvatar.classList.remove('speaking');
+        }
+        resolve();
+      };
+      audio.addEventListener('ended', done);
+      audio.addEventListener('pause', done);
+      audio.addEventListener('error', done);
+      const p = audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(done);
       }
-    };
-    audio.addEventListener('ended', clear);
-    audio.addEventListener('error', clear);
-    const p = audio.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch(clear); // browser autoplay policy before first click — silently ignore until user interacts
+    } catch {
+      resolve();
     }
-  } catch {
-    // ignore audio errors
-  }
+  });
 }
 
 function pickRandom(list) {
@@ -263,6 +281,112 @@ function stopAutoPlay() {
     state.playTimer = null;
     if (el.btnPlay) el.btnPlay.textContent = '▶';
   }
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function stopNarration() {
+  if (!state.narrating) return;
+  state.narrating = false;
+  state.narrationToken++;
+  stopCalicoAudio();
+  if (el.btnNarrate) {
+    el.btnNarrate.classList.remove('active');
+    el.btnNarrate.textContent = '🎙️ Narrate Game';
+  }
+  if (el.narrationBanner) {
+    el.narrationBanner.classList.add('hidden');
+  }
+}
+
+async function startNarration() {
+  if (!state.analysis) return;
+  if (state.narrating) {
+    stopNarration();
+    return;
+  }
+
+  stopAutoPlay();
+  state.narrating = true;
+  const token = ++state.narrationToken;
+
+  // Ensure Calico voice is active when user explicitly clicks Narrate Game
+  if (!state.voiceEnabled) {
+    state.voiceEnabled = true;
+    el.voiceToggleBtn.setAttribute('aria-pressed', 'true');
+    el.voiceToggleBtn.textContent = '🔊 Calico Voice';
+  }
+
+  el.btnNarrate.classList.add('active');
+  el.btnNarrate.textContent = '⏹ Stop Narration';
+  el.narrationBanner.classList.remove('hidden');
+
+  const moves = state.analysis.moves;
+  const userColor = state.analysis.game.userColor;
+  let lastClip = '';
+  let lastSpokenPly = -10;
+  let praisedCastle = false;
+
+  // Step 0: Start of game intro
+  jumpToPly(0, { keepPlaying: true, keepNarrating: true });
+  el.narrationKicker.textContent = `Captain Calico • Game Intro`;
+  el.narrationLine.textContent = `Watching ${state.analysis.game.whiteUser} vs ${state.analysis.game.blackUser} — sit back and listen as we sail through every move.`;
+  const introClip = state.analysis.game.outcome === 'win'
+    ? 'intro_win'
+    : (state.analysis.game.outcome === 'loss' ? 'intro_loss' : 'intro_draw');
+  await playCalicoClip(introClip, { force: true });
+  if (token !== state.narrationToken) return;
+  await sleep(450);
+
+  for (let i = 0; i < moves.length; i++) {
+    if (token !== state.narrationToken) return;
+    const m = moves[i];
+    const ply = i + 1;
+    jumpToPly(ply, { keepPlaying: true, keepNarrating: true });
+
+    const moveLabel = `${m.moveNumber}${m.color === 'w' ? '.' : '...'}${m.san}`;
+    el.narrationKicker.textContent = `Move ${m.moveNumber} • ${moveLabel} (${m.classification})`;
+    el.narrationLine.textContent = m.coach.body;
+
+    // Decide whether Captain Calico pauses to voice advice on this move
+    let clipToPlay = null;
+    const isMine = m.color === userColor;
+    const isCheckmate = Boolean(m.san && m.san.includes('#'));
+
+    if (isCheckmate) {
+      clipToPlay = 'checkmate';
+    } else if (isMine && !praisedCastle && (m.san === 'O-O' || m.san === 'O-O-O')) {
+      praisedCastle = true;
+      clipToPlay = 'castle';
+    } else if (isMine && (m.classification === 'blunder' || m.classification === 'mistake' || (m.classification === 'inaccuracy' && m.winDrop >= 12))) {
+      let candidate = getClipForMove(m);
+      if (candidate === lastClip) {
+        candidate = m.classification === 'blunder' ? 'blunder' : 'mistake';
+      }
+      clipToPlay = candidate;
+    } else if (isMine && m.classification === 'best' && m.captured && (ply - lastSpokenPly >= 10)) {
+      clipToPlay = 'best';
+    }
+
+    if (clipToPlay) {
+      lastClip = clipToPlay;
+      lastSpokenPly = ply;
+      await playCalicoClip(clipToPlay, { force: true });
+      if (token !== state.narrationToken) return;
+      await sleep(750);
+    } else {
+      await sleep(780);
+    }
+  }
+
+  if (token !== state.narrationToken) return;
+  el.narrationKicker.textContent = 'Captain Calico • Narration Complete';
+  el.narrationLine.textContent = `That's the full game! Check the Plan tab for your 3 habits or replay any turning point in Drills.`;
+  state.narrating = false;
+  el.btnNarrate.classList.remove('active');
+  el.btnNarrate.textContent = '🎙️ Narrate Game';
 }
 
 function toggleAutoPlay() {
@@ -628,9 +752,10 @@ function renderMoveCell(m) {
   </td>`;
 }
 
-function jumpToPly(ply, { keepPlaying = false } = {}) {
+function jumpToPly(ply, { keepPlaying = false, keepNarrating = false } = {}) {
   if (!state.analysis) return;
   if (!keepPlaying) stopAutoPlay();
+  if (!keepNarrating) stopNarration();
   state.freeBrowse = true;
   state.ply = Math.max(0, Math.min(state.analysis.moves.length, ply));
   if (el.moveSlider) el.moveSlider.value = String(state.ply);
@@ -647,7 +772,7 @@ function jumpToPly(ply, { keepPlaying = false } = {}) {
   renderCurrentMoveNote();
   highlightActiveMoveRow();
 
-  if (!keepPlaying && state.ply > 0) {
+  if (!keepPlaying && !keepNarrating && state.ply > 0) {
     const curM = state.analysis.moves[state.ply - 1];
     if (curM && curM.san && curM.san.includes('#')) {
       playCalicoClip('checkmate');
@@ -1069,6 +1194,7 @@ function renderAllGamesList() {
 async function runAnalysis(game, gameIndex = null) {
   if (!game) return;
   stopAutoPlay();
+  stopNarration();
   if (gameIndex !== null) {
     state.currentGameIndex = gameIndex;
   }
@@ -1207,12 +1333,14 @@ function bindEvents() {
     }
   });
 
-  // Transport + Slider + Mouse-Wheel Scrolling
+  // Transport + Slider + Mouse-Wheel Scrolling + Narrate Game
   el.btnFirst.addEventListener('click', () => jumpToPly(0));
   el.btnPrev.addEventListener('click', () => jumpToPly(state.ply - 1));
   el.btnPlay.addEventListener('click', toggleAutoPlay);
   el.btnNext.addEventListener('click', () => jumpToPly(state.ply + 1));
   el.btnLast.addEventListener('click', () => state.analysis && jumpToPly(state.analysis.moves.length));
+  el.btnNarrate.addEventListener('click', startNarration);
+  el.btnStopNarration.addEventListener('click', stopNarration);
   el.btnFlip.addEventListener('click', () => {
     state.flipped = !state.flipped;
     renderBoard();

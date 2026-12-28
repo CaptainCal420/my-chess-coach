@@ -105,9 +105,19 @@
         <button id="btnPlay" class="btn btn-icon" title="Auto-play game (Space)">▶</button>
         <button id="btnNext" class="btn btn-icon" title="Next move (Right Arrow / Scroll Down)">⏩</button>
         <button id="btnLast" class="btn btn-icon" title="End of game (End)">⏭</button>
+        <button id="btnNarrate" class="btn btn-narrate btn-sm" title="Captain Calico watches the whole game and gives voiced advice as he goes">🎙️ Narrate Game</button>
         <button id="btnFlip" class="btn btn-ghost btn-sm" title="Flip board (F)">⇅ Flip</button>
         <span id="moveCounterLabel" class="move-counter">Move 0 / 0</span>
         <a id="chessComLink" class="btn btn-ghost btn-sm hidden" target="_blank" rel="noopener">Open on Chess.com ↗</a>
+      </div>
+
+      <div id="narrationBanner" class="narration-banner hidden" role="status" aria-live="polite">
+        <img src="./assets/calico_coach.jpg" alt="Captain Calico" class="narration-avatar" id="narrationAvatar" />
+        <div class="narration-text">
+          <div class="narration-kicker" id="narrationKicker">Captain Calico is narrating...</div>
+          <div class="narration-line" id="narrationLine">Starting film review...</div>
+        </div>
+        <button id="btnStopNarration" class="btn btn-ghost btn-sm">⏹ Stop</button>
       </div>
 
       <div class="scrubber-row">
