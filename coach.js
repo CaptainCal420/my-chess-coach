@@ -1,5 +1,5 @@
 // Chess.com public finished-game fetcher, PGN clock parser, Stockfish game analyzer,
-// plain-English chess coach note generator, and localStorage pattern tracker.
+// deep turn-by-turn plain-English chess coach, and localStorage pattern tracker.
 
 import { Chess } from './vendor/chess.js';
 
@@ -23,18 +23,14 @@ const PIECE_VALUES = {
   k: 100
 };
 
-/**
- * Convert centipawns (White's perspective) to White's Win% [0..100]
- * Lichess / Chess.com-style logistic curve.
- */
+const CENTER_SQUARES = new Set(['d4', 'e4', 'd5', 'e5']);
+const EXTENDED_CENTER = new Set(['c3', 'd3', 'e3', 'f3', 'c4', 'f4', 'c5', 'f5', 'c6', 'd6', 'e6', 'f6']);
+
 export function cpToWinPct(whiteCp) {
   const clamped = Math.max(-1200, Math.min(1200, whiteCp));
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
 }
 
-/**
- * Compute single-move accuracy % from win% drop (mover's perspective).
- */
 export function winDropToAccuracy(winDrop) {
   const drop = Math.max(0, winDrop);
   const acc = 103.1668 * Math.exp(-0.04354 * drop) - 3.1669;
@@ -69,10 +65,6 @@ export function formatSpent(sec) {
   return `${m}m ${r}s`;
 }
 
-/**
- * Fetch ALL finished standard chess games across ALL monthly archives from Chess.com public API.
- * Never touches live games (the public archive endpoint only serves completed games).
- */
 export async function fetchChessComGames(username, limit = 500) {
   const cleanUser = (username || '').trim().toLowerCase();
   if (!cleanUser) throw new Error('Enter a Chess.com username first.');
@@ -167,9 +159,6 @@ export function normalizeChessComGame(raw, targetUsername = '') {
   };
 }
 
-/**
- * Parse pasted input: either Chess.com JSON archive (`{"games":[...]}`) or raw PGN text.
- */
 export function parsePastedInput(text, targetUsername = '') {
   const trimmed = (text || '').trim();
   if (!trimmed) throw new Error('Paste a Chess.com JSON game list or a PGN first.');
@@ -180,13 +169,12 @@ export function parsePastedInput(text, targetUsername = '') {
     const games = list
       .filter((g) => g && g.pgn && (!g.rules || g.rules === 'chess'))
       .reverse()
-      .slice(0, 20)
+      .slice(0, 100)
       .map((g) => normalizeChessComGame(g, targetUsername));
     if (!games.length) throw new Error('No standard finished games found in pasted JSON.');
     return games;
   }
 
-  // Raw PGN
   const whiteMatch = trimmed.match(/\[White\s+"([^"]+)"\]/);
   const blackMatch = trimmed.match(/\[Black\s+"([^"]+)"\]/);
   const resMatch = trimmed.match(/\[Result\s+"([^"]+)"\]/);
@@ -206,9 +194,6 @@ export function parsePastedInput(text, targetUsername = '') {
   return [normalizeChessComGame(raw, targetUsername)];
 }
 
-/**
- * Parse `[%clk H:MM:SS.d]` comments from a PGN in ply order.
- */
 export function parsePgnClocks(pgn, timeControlStr = '') {
   const clocks = [];
   const regex = /\[%clk\s+(\d+):(\d+):(\d+(?:\.\d+)?)\]/g;
@@ -218,7 +203,6 @@ export function parsePgnClocks(pgn, timeControlStr = '') {
     clocks.push(secs);
   }
 
-  // Determine base time and increment from TimeControl header (e.g. "600", "900+10", "180+2")
   let baseSec = null;
   let incSec = 0;
   const tcHeader = timeControlStr || (pgn.match(/\[TimeControl\s+"([^"]+)"\]/)?.[1] || '');
@@ -234,18 +218,10 @@ export function parsePgnClocks(pgn, timeControlStr = '') {
   for (let i = 0; i < clocks.length; i++) {
     const cur = clocks[i];
     if (i % 2 === 0) {
-      if (prevWhite !== null) {
-        spent.push(Math.max(0, prevWhite + (i === 0 ? 0 : incSec) - cur));
-      } else {
-        spent.push(null);
-      }
+      spent.push(prevWhite !== null ? Math.max(0, prevWhite + (i === 0 ? 0 : incSec) - cur) : null);
       prevWhite = cur;
     } else {
-      if (prevBlack !== null) {
-        spent.push(Math.max(0, prevBlack + (i === 1 ? 0 : incSec) - cur));
-      } else {
-        spent.push(null);
-      }
+      spent.push(prevBlack !== null ? Math.max(0, prevBlack + (i === 1 ? 0 : incSec) - cur) : null);
       prevBlack = cur;
     }
   }
@@ -253,9 +229,6 @@ export function parsePgnClocks(pgn, timeControlStr = '') {
   return { clocks, spent, baseSec, incSec };
 }
 
-/**
- * Convert UCI move string (e.g. "e2e4", "e7e8q") to SAN in a given FEN.
- */
 export function uciToSan(fen, uci) {
   if (!uci || uci.length < 4) return '';
   try {
@@ -271,9 +244,6 @@ export function uciToSan(fen, uci) {
   }
 }
 
-/**
- * Convert a PV UCI array into a readable SAN sequence (up to maxPlies).
- */
 export function pvToSanList(fen, pv, maxPlies = 6) {
   if (!Array.isArray(pv) || !pv.length) return [];
   const out = [];
@@ -296,9 +266,6 @@ export function pvToSanList(fen, pv, maxPlies = 6) {
   return out;
 }
 
-/**
- * Classify a move by win% loss and whether it matched the engine's best move.
- */
 function classifyMove(winDrop, isBest, bestWasMate, playedMissedMate) {
   if (isBest || winDrop <= 1.2) return 'best';
   if (playedMissedMate && winDrop >= 12) return 'blunder';
@@ -310,9 +277,104 @@ function classifyMove(winDrop, isBest, bestWasMate, playedMissedMate) {
 }
 
 /**
- * Analyze tactical/positional reasons why a move was good or bad and return plain-English coaching notes + tags.
+ * Helper: list all squares holding pieces of `targetColor` that are currently attacked by `attackerColor`.
  */
-function generateCoachNote(entry, prevEntry) {
+function findAttackedPieces(chessBoard, targetColor, attackerColor) {
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const list = [];
+  const grid = chessBoard.board();
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const p = grid[r][f];
+      if (!p || p.color !== targetColor || p.type === 'k') continue;
+      const sq = `${files[f]}${8 - r}`;
+      if (chessBoard.isAttacked(sq, attackerColor)) {
+        const defended = chessBoard.isAttacked(sq, targetColor);
+        list.push({ sq, type: p.type, value: PIECE_VALUES[p.type], defended });
+      }
+    }
+  }
+  list.sort((a, b) => (Number(!b.defended) - Number(!a.defended)) || (b.value - a.value));
+  return list;
+}
+
+function countNonPawnPieces(chessBoard) {
+  let count = 0;
+  for (const row of chessBoard.board()) {
+    for (const p of row) {
+      if (p && p.type !== 'p' && p.type !== 'k') count++;
+    }
+  }
+  return count;
+}
+
+function countUnmovedMinors(chessBoard, color) {
+  const rank = color === 'w' ? '1' : '8';
+  let unmoved = 0;
+  for (const file of ['b', 'c', 'f', 'g']) {
+    const p = chessBoard.get(`${file}${rank}`);
+    if (p && p.color === color && (p.type === 'n' || p.type === 'b')) unmoved++;
+  }
+  return unmoved;
+}
+
+/**
+ * Explain in concrete chess English WHAT the engine's recommended alternative (`bestUci`) accomplishes.
+ */
+function explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber) {
+  if (!bestUci || bestUci.length < 4 || !bestSan) return '';
+  const bestLabel = `${moveNumber}${color === 'w' ? '.' : '...'}${bestSan}`;
+  const oppColor = color === 'w' ? 'b' : 'w';
+  try {
+    const before = new Chess(fenBefore);
+    const fromSq = bestUci.slice(0, 2);
+    const toSq = bestUci.slice(2, 4);
+    const movingPiece = before.get(fromSq);
+    const wasThreatened = movingPiece && before.isAttacked(fromSq, oppColor);
+
+    const after = new Chess(fenBefore);
+    const bm = after.move({
+      from: fromSq,
+      to: toSq,
+      promotion: bestUci.length > 4 ? bestUci[4] : undefined
+    });
+    if (!bm) return `Look at ${bestLabel} instead.`;
+
+    if (bm.san.includes('#')) {
+      return `${bestLabel} delivers immediate checkmate!`;
+    }
+    if (bm.san === 'O-O' || bm.san === 'O-O-O') {
+      return `${bestLabel} tucks your king safely away and brings your rook toward the center files.`;
+    }
+    if (bm.captured) {
+      return `${bestLabel} captures the ${PIECE_NAMES[bm.captured]} on ${toSq}${bm.san.includes('+') ? ' with check' : ''}, winning clean value.`;
+    }
+    if (wasThreatened && !after.isAttacked(toSq, oppColor) && movingPiece.type !== 'p') {
+      return `Your ${PIECE_NAMES[movingPiece.type]} on ${fromSq} was in danger — ${bestLabel} moves it to a safe, active square.`;
+    }
+    if (bm.san.includes('+')) {
+      return `${bestLabel} forces the opponent king to react to check and seizes the initiative.`;
+    }
+    const homeRank = color === 'w' ? '1' : '8';
+    if ((bm.piece === 'n' || bm.piece === 'b') && fromSq[1] === homeRank) {
+      return `${bestLabel} brings another sleeping ${PIECE_NAMES[bm.piece]} into the fight and improves your control of the center.`;
+    }
+    if (bm.piece === 'p' && CENTER_SQUARES.has(toSq)) {
+      return `${bestLabel} challenges the center directly and opens lines for your bishops and queen.`;
+    }
+    if (bm.piece === 'r') {
+      return `${bestLabel} activates your rook along the ${toSq[0]}-file where it can apply real pressure.`;
+    }
+    return `${bestLabel} keeps your pieces coordinated and prevents the opponent from gaining free counterplay.`;
+  } catch {
+    return `${bestLabel} was the cleaner continuation here.`;
+  }
+}
+
+/**
+ * Rich, concrete turn-by-turn chess coach note for EVERY single move (both user & opponent).
+ */
+function generateCoachNote(entry, userColor) {
   const {
     fenBefore,
     fenAfter,
@@ -326,7 +388,6 @@ function generateCoachNote(entry, prevEntry) {
     bestUci,
     bestSan,
     pvAfterPlayed,
-    pvBest,
     classification,
     winDrop,
     timeSpent,
@@ -335,120 +396,327 @@ function generateCoachNote(entry, prevEntry) {
     whiteMateAfter
   } = entry;
 
+  const isUser = color === userColor;
+  const oppColor = color === 'w' ? 'b' : 'w';
   const moveLabel = `${moveNumber}${color === 'w' ? '.' : '...'}${san}`;
   const bestLabel = bestSan ? `${moveNumber}${color === 'w' ? '.' : '...'}${bestSan}` : '';
-  const oppColor = color === 'w' ? 'b' : 'w';
-  const tags = [];
-  const parts = [];
-
-  // Positive / good moves
-  if (classification === 'best' || classification === 'excellent') {
-    if (captured) {
-      return {
-        headline: `Strong capture with ${moveLabel}`,
-        body: `Nice find — taking on ${to} kept you right on track with Stockfish's top choice.`,
-        tags: []
-      };
-    }
-    if (san === 'O-O' || san === 'O-O-O') {
-      return {
-        headline: `Good king safety (${moveLabel})`,
-        body: `Getting your king castled early keeps you safe from central tactics and brings your rook into the game.`,
-        tags: []
-      };
-    }
-    return {
-      headline: classification === 'best' ? `Best move (${moveLabel})` : `Solid move (${moveLabel})`,
-      body: `${moveLabel} keeps your position strong and matches the engine's plan.`,
-      tags: []
-    };
-  }
-
-  if (classification === 'good') {
-    return {
-      headline: `Playable move (${moveLabel})`,
-      body: `${moveLabel} is reasonable. ${bestLabel ? `The engine slightly preferred ${bestLabel} for a cleaner edge.` : ''}`,
-      tags: []
-    };
-  }
-
-  // --- Diagnose Mistakes / Inaccuracies / Blunders ---
   const boardBefore = new Chess(fenBefore);
   const boardAfter = new Chess(fenAfter);
+  const nonPawnCount = countNonPawnPieces(boardAfter);
+  const isEndgame = nonPawnCount <= 6;
+  const isOpening = moveNumber <= 10 && !isEndgame;
+  const homeRank = color === 'w' ? '1' : '8';
+  const tags = [];
 
-  // 1. Check for the Fried Liver / Italian Ng5 + Bc4 attack on f7!
+  // Newly created threats against the other side
+  const attackedBefore = new Set(findAttackedPieces(boardBefore, oppColor, color).map((x) => x.sq));
+  const attackedAfter = findAttackedPieces(boardAfter, oppColor, color);
+  const newThreats = attackedAfter.filter((x) => !attackedBefore.has(x.sq) || !x.defended);
+
+  // =========================================================================
+  // A) OPPONENT'S TURN — Coach the user on what the opponent just did & what to look for next!
+  // =========================================================================
+  if (!isUser) {
+    const nextUserSan = pvAfterPlayed?.length ? uciToSan(fenAfter, pvAfterPlayed[0]) : '';
+    const nextUserNum = color === 'w' ? `${moveNumber}...` : `${moveNumber + 1}.`;
+
+    if (san.includes('#')) {
+      return {
+        headline: `Opponent Checkmate (${moveLabel})`,
+        whatHappened: `Your opponent finished the attack with ${moveLabel}.`,
+        advice: `Rewind 2–3 moves to see which king-safety defense or block could have stopped the mating net earlier.`,
+        body: `Your opponent delivered checkmate with ${moveLabel}. Rewind a couple of moves to spot where the king's shelter broke open.`,
+        tags: [],
+        voiceClip: 'tip_king_safety'
+      };
+    }
+
+    if (san.includes('+')) {
+      const replyHint = nextUserSan ? ` Notice how ${nextUserNum}${nextUserSan} handles the check cleanly.` : '';
+      return {
+        headline: `Opponent Check: ${moveLabel}`,
+        whatHappened: `${moveLabel} puts your king in check.`,
+        advice: `Always compare all three answers to check in order — Capture the attacker, Block the line, or Move the king.${replyHint}`,
+        body: `${moveLabel} puts your king in check. Always compare Capturing the attacker, Blocking, or Stepping the king to safety.${replyHint}`,
+        tags: [],
+        voiceClip: 'opp_check'
+      };
+    }
+
+    if (classification === 'blunder' || classification === 'mistake') {
+      const punish = nextUserSan
+        ? `Take your time on your turn — look at ${nextUserNum}${nextUserSan} to punish their slip!`
+        : `Slow down here and scan Checks, Captures, and Threats to punish their slip.`;
+      return {
+        headline: `Opponent Slip: ${moveLabel} (${classification})`,
+        whatHappened: `Your opponent slipped with ${moveLabel}, dropping ${Math.round(winDrop)}% in win probability.`,
+        advice: punish,
+        body: `Your opponent slipped with ${moveLabel}! ${punish}`,
+        tags: [],
+        voiceClip: 'opp_mistake'
+      };
+    }
+
+    if (newThreats.length > 0 && (newThreats[0].value >= 3 || !newThreats[0].defended)) {
+      const t = newThreats[0];
+      const replySuggestion = nextUserSan ? ` Consider ${nextUserNum}${nextUserSan} to handle it cleanly.` : '';
+      return {
+        headline: `Threat Alert: ${moveLabel} Targets ${t.sq}`,
+        whatHappened: `Opponent moved their ${PIECE_NAMES[piece]} to ${to} and is now attacking your ${!t.defended ? 'undefended ' : ''}${PIECE_NAMES[t.type]} on ${t.sq}.`,
+        advice: `Address the threat to ${t.sq} first — defend it, move it to safety, or counter-attack something bigger.${replySuggestion}`,
+        body: `Heads up: ${moveLabel} attacks your ${!t.defended ? 'undefended ' : ''}${PIECE_NAMES[t.type]} on ${t.sq}. Address that threat first.${replySuggestion}`,
+        tags: [],
+        voiceClip: 'opp_threat'
+      };
+    }
+
+    if (captured) {
+      const replySuggestion = nextUserSan ? ` (${nextUserNum}${nextUserSan} is Stockfish's top reply.)` : '';
+      return {
+        headline: `Opponent Capture: ${moveLabel}`,
+        whatHappened: `${moveLabel} captured your ${PIECE_NAMES[captured]} on ${to}.`,
+        advice: `Check whether recapturing on ${to} wins back the material cleanly, and notice which file or diagonal just opened.${replySuggestion}`,
+        body: `${moveLabel} captured your ${PIECE_NAMES[captured]} on ${to}. Check recaptures first and scan newly opened lines.`,
+        tags: [],
+        voiceClip: 'opp_capture'
+      };
+    }
+
+    if (san === 'O-O' || san === 'O-O-O') {
+      return {
+        headline: `Opponent Castled (${moveLabel})`,
+        whatHappened: `Your opponent tucked their king behind a pawn shield and activated their rook.`,
+        advice: `Make sure your own king gets castled soon and finish developing your knights and bishops before starting an attack.`,
+        body: `Opponent castled with ${moveLabel}. Make sure your own king is safe and finish developing before attacking.`,
+        tags: [],
+        voiceClip: 'opp_develop'
+      };
+    }
+
+    if (isOpening && piece === 'p' && CENTER_SQUARES.has(to)) {
+      const replySuggestion = nextUserSan ? ` Answering with ${nextUserNum}${nextUserSan} fights for your fair share of the center.` : '';
+      return {
+        headline: `Center Claim: ${moveLabel}`,
+        whatHappened: `Opponent pushed ${moveLabel} to grab central space and open diagonals for their bishop and queen.`,
+        advice: `Don't let them own the middle of the board for free — stake your own pawn claim in the center and develop toward it.${replySuggestion}`,
+        body: `Opponent claimed central space with ${moveLabel}.${replySuggestion}`,
+        tags: [],
+        voiceClip: 'opp_develop'
+      };
+    }
+
+    if (isOpening && piece === 'b' && (to === 'c4' || to === 'c5')) {
+      const weakSq = color === 'w' ? 'f7' : 'f2';
+      return {
+        headline: `Bishop Aims at ${weakSq}: ${moveLabel}`,
+        whatHappened: `${moveLabel} develops their bishop onto an active diagonal aimed right at your sensitive ${weakSq} pawn near your king.`,
+        advice: `Keep an eye on ${weakSq} — if their knight or queen joins that attack, be ready to block the diagonal or challenge it in the center.`,
+        body: `${moveLabel} aims directly at ${weakSq}. Watch for a knight or queen teaming up on that square.`,
+        tags: [],
+        voiceClip: 'opp_develop'
+      };
+    }
+
+    const bestHint = nextUserSan ? ` Look at ${nextUserNum}${nextUserSan} to keep improving your position.` : '';
+    return {
+      headline: `Opponent Move: ${moveLabel}`,
+      whatHappened: `Opponent played ${moveLabel}, repositioning their ${PIECE_NAMES[piece]} to ${to}.`,
+      advice: `No immediate alarm, so focus on improving your least active piece and keeping your king safe.${bestHint}`,
+      body: `Opponent played ${moveLabel}.${bestHint}`,
+      tags: [],
+      voiceClip: 'opp_develop'
+    };
+  }
+
+  // =========================================================================
+  // B) USER'S TURN — Deep coaching on what your move did, why it worked or hurt, and the right plan!
+  // =========================================================================
+  if (san.includes('#')) {
+    return {
+      headline: `Checkmate! (${moveLabel})`,
+      whatHappened: `${moveLabel} traps the enemy king with no legal escape!`,
+      advice: `Textbook finish — always verify every flight square is covered and no piece can block or capture your attacker.`,
+      body: `${moveLabel} seals checkmate! Every escape square is cut off and nothing can block or capture.`,
+      tags: [],
+      voiceClip: 'checkmate'
+    };
+  }
+
+  // Strong / Good User Moves — Concrete praise & tactical/strategic explanation (zero generic filler!)
+  if (classification === 'best' || classification === 'excellent' || classification === 'good') {
+    let whatHappened = '';
+    let advice = '';
+    let voiceClip = 'turn_solid';
+
+    if (san === 'O-O' || san === 'O-O-O') {
+      whatHappened = `${moveLabel} castles your king behind a pawn shield and brings your rook toward the center.`;
+      advice = `Great habit — getting castled early prevents central pins and lets you play aggressively in the middlegame.`;
+      voiceClip = 'castle';
+    } else if (captured) {
+      const capVal = PIECE_VALUES[captured] || 1;
+      const myVal = PIECE_VALUES[piece] || 1;
+      const stillSafe = !boardAfter.isAttacked(to, oppColor);
+      if (stillSafe || capVal > myVal) {
+        whatHappened = `${moveLabel} wins the ${PIECE_NAMES[captured]} on ${to}${san.includes('+') ? ' with check' : ''}.`;
+        advice = `When you pull ahead in material, keep your pieces defended and trade down cleanly rather than taking wild risks.`;
+        voiceClip = 'turn_capture_win';
+      } else {
+        whatHappened = `${moveLabel} trades material on ${to} (${PIECE_NAMES[piece]} for ${PIECE_NAMES[captured]}).`;
+        advice = `Good exchange — after any trade, check which of your remaining pieces can step into the newly opened square.`;
+        voiceClip = 'turn_trade';
+      }
+    } else if (san.includes('+')) {
+      whatHappened = `${moveLabel} puts the enemy king in check from ${to}.`;
+      advice = `Checks are strongest when they force the king onto a worse square or set up a follow-up capture on the next turn.`;
+      voiceClip = 'turn_check';
+    } else if (isOpening && piece === 'p' && CENTER_SQUARES.has(to)) {
+      whatHappened = `${moveLabel} stakes a direct claim in the center (${to}) and opens diagonals for your bishop and queen.`;
+      advice = `Follow up by developing your knights and bishops toward the center so those central pawns stay well supported.`;
+      voiceClip = 'turn_center_open';
+    } else if (isOpening && (piece === 'n' || piece === 'b') && from[1] === homeRank) {
+      const threatNote = newThreats.length && newThreats[0].value >= 3
+        ? ` while immediately pressuring their ${PIECE_NAMES[newThreats[0].type]} on ${newThreats[0].sq}`
+        : '';
+      whatHappened = `${moveLabel} develops your ${PIECE_NAMES[piece]} off the back rank onto an active square (${to})${threatNote}.`;
+      advice = `Keep bringing out your remaining back-rank pieces once each and look to castle as soon as the path is clear.`;
+      voiceClip = 'turn_develop_minor';
+    } else if (isOpening && piece === 'q' && countUnmovedMinors(boardBefore, color) >= 2) {
+      whatHappened = `${moveLabel} brings your queen out early while minor pieces are still waiting on the back rank.`;
+      advice = `It worked here, just watch out for enemy knights and bishops attacking your queen to gain free development moves.`;
+      voiceClip = 'turn_early_queen';
+    } else if (newThreats.length >= 2 && newThreats[0].value >= 3 && newThreats[1].value >= 3) {
+      whatHappened = `${moveLabel} creates a double attack from ${to}, eyeing both ${newThreats[0].sq} and ${newThreats[1].sq}!`;
+      advice = `Double attacks and forks are how games are won — always look for squares that target two loose enemy pieces at once.`;
+      voiceClip = 'best';
+    } else if (piece === 'b' && newThreats.length > 0) {
+      whatHappened = `${moveLabel} lines your bishop up along a sharp diagonal, putting pressure on ${newThreats[0].sq}.`;
+      advice = `Long-range bishops shine when they pin or tie down enemy defenders along open diagonals.`;
+      voiceClip = 'turn_pin';
+    } else if (piece === 'r') {
+      whatHappened = `${moveLabel} repositions your rook onto the ${to[0]}-file to contest open lanes.`;
+      advice = `Look to double your rooks or invade the 7th/8th rank once the file opens up.`;
+      voiceClip = 'turn_rook_file';
+    } else if (isEndgame && piece === 'k') {
+      whatHappened = `${moveLabel} activates your king toward ${to} for the endgame.`;
+      advice = `Once heavy pieces come off the board, an active central king is worth an extra minor piece for escorting pawns.`;
+      voiceClip = 'turn_endgame_king';
+    } else if (piece === 'p') {
+      whatHappened = `${moveLabel} advances your pawn to ${to} to gain space and fight for key squares.`;
+      advice = `Every pawn push permanently changes your structure — just make sure the squares beside it stay defended.`;
+      voiceClip = 'turn_pawn_push';
+    } else {
+      const wasInDanger = boardBefore.isAttacked(from, oppColor) && !boardAfter.isAttacked(to, oppColor);
+      if (wasInDanger) {
+        whatHappened = `${moveLabel} safely sidesteps danger on ${from} and moves your ${PIECE_NAMES[piece]} to ${to}.`;
+        advice = `Clean defensive awareness — saving a threatened piece without losing activity keeps your position rock solid.`;
+        voiceClip = 'turn_defend';
+      } else {
+        whatHappened = `${moveLabel} improves your ${PIECE_NAMES[piece]} to ${to}${EXTENDED_CENTER.has(to) ? ', tightening control around the center' : ''}.`;
+        advice = classification === 'good' && bestLabel
+          ? `Solid choice. (${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)})`
+          : `Good patience — improving your least active piece keeps pressure building naturally.`;
+        voiceClip = classification === 'best' ? 'best' : 'turn_solid';
+      }
+    }
+
+    const headPrefix = classification === 'best' ? 'Strong Move' : classification === 'excellent' ? 'Solid Move' : 'Playable Move';
+    return {
+      headline: `${headPrefix}: ${moveLabel}`,
+      whatHappened,
+      advice,
+      body: `${whatHappened} ${advice}`,
+      tags: [],
+      voiceClip
+    };
+  }
+
+  // =========================================================================
+  // C) USER INACCURACY / MISTAKE / BLUNDER — Exact diagnosis + Why the better plan works!
+  // =========================================================================
+  let whatHappened = '';
+  let advice = '';
+  let voiceClip = classification === 'blunder' ? 'blunder' : 'mistake';
+
+  // 1. Fried Liver / Bc4 + Ng5 attack on f7
   if (color === 'b' && moveNumber <= 8) {
     const g5 = boardBefore.get('g5');
     const c4 = boardBefore.get('c4');
     const f7 = boardBefore.get('f7');
-    if (g5 && g5.color === 'w' && g5.type === 'n' && c4 && c4.color === 'w' && c4.type === 'b' && f7 && f7.color === 'b') {
-      if (bestUci === 'd7d5') {
-        tags.push('f7-attack');
-        parts.push(`White's bishop on c4 and knight on g5 are both aiming straight at your weak f7 pawn. Whenever you see Ng5 land with Bc4 already out, look at ...d5 first — it blocks the bishop's diagonal and attacks it at the same time.`);
-      }
+    if (g5?.color === 'w' && g5.type === 'n' && c4?.color === 'w' && c4.type === 'b' && f7?.color === 'b' && bestUci === 'd7d5') {
+      tags.push('f7-attack');
+      whatHappened = `White's bishop on c4 and knight on g5 are both aimed straight at your f7 pawn, and ${moveLabel} leaves that diagonal wide open.`;
+      advice = `Whenever Ng5 lands with Bc4 on the board, play ...d5 immediately! It blocks the c4-bishop's line to f7 and attacks the bishop with tempo.`;
+      voiceClip = 'tip_f7_attack';
     }
   }
 
-  // 2. Check if the user walked into a forced mate or missed a mate
+  // 2. Missed mate or walked into mate
   const myMateBefore = whiteMateBefore !== null ? (color === 'w' ? whiteMateBefore : -whiteMateBefore) : null;
   const myMateAfter = whiteMateAfter !== null ? (color === 'w' ? whiteMateAfter : -whiteMateAfter) : null;
-  if (myMateBefore !== null && myMateBefore > 0 && (myMateAfter === null || myMateAfter <= 0)) {
+  if (!whatHappened && myMateBefore !== null && myMateBefore > 0 && (myMateAfter === null || myMateAfter <= 0)) {
     tags.push('missed-mate');
-    parts.push(`You had a forced checkmate in ${myMateBefore} starting with ${bestLabel}, and ${moveLabel} let the opponent escape.`);
-  } else if (myMateAfter !== null && myMateAfter < 0) {
+    whatHappened = `You had a forced checkmate in ${myMateBefore} on the board, and ${moveLabel} let the opponent off the hook.`;
+    advice = `Start with ${bestLabel}! Whenever the enemy king is cornered or exposed, calculate every forcing check all the way through before playing a quiet move.`;
+    voiceClip = 'tip_missed_mate';
+  } else if (!whatHappened && myMateAfter !== null && myMateAfter < 0) {
     tags.push('king-safety');
-    parts.push(`${moveLabel} allows a forced checkmate in ${Math.abs(myMateAfter)}. ${bestLabel ? `${bestLabel} kept your king alive.` : ''}`);
+    whatHappened = `${moveLabel} leaves a fatal gap around your king, allowing a forced checkmate in ${Math.abs(myMateAfter)}.`;
+    advice = `${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)} Always check back-rank and diagonal checks against your king before moving.`;
+    voiceClip = 'tip_king_safety';
   }
 
-  // 3. Check if the moved piece was left hanging or immediately captured / trapped by the engine's refutation
-  const refutationUci = pvAfterPlayed && pvAfterPlayed.length > 0 ? pvAfterPlayed[0] : '';
-  let refutationMove = null;
-  if (refutationUci && refutationUci.length >= 4) {
+  // 3. Inspect the opponent's immediate refutation (`pvAfterPlayed[0]`)
+  const refUci = pvAfterPlayed?.length ? pvAfterPlayed[0] : '';
+  let refMove = null;
+  if (refUci && refUci.length >= 4) {
     try {
-      const testBoard = new Chess(fenAfter);
-      refutationMove = testBoard.move({
-        from: refutationUci.slice(0, 2),
-        to: refutationUci.slice(2, 4),
-        promotion: refutationUci.length > 4 ? refutationUci[4] : undefined
+      const sim = new Chess(fenAfter);
+      refMove = sim.move({
+        from: refUci.slice(0, 2),
+        to: refUci.slice(2, 4),
+        promotion: refUci.length > 4 ? refUci[4] : undefined
       });
     } catch {
-      refutationMove = null;
+      refMove = null;
     }
   }
 
-  if (refutationMove) {
-    const oppRefLabel = `${color === 'w' ? `${moveNumber}...` : `${moveNumber + 1}.`}${refutationMove.san}`;
-    // Opponent immediately captures the piece we just moved
-    if (refutationMove.to === to && refutationMove.captured) {
+  if (!whatHappened && refMove) {
+    const oppRefLabel = `${color === 'w' ? `${moveNumber}...` : `${moveNumber + 1}.`}${refMove.san}`;
+    if (refMove.to === to && refMove.captured) {
       tags.push('hung-piece');
-      parts.push(`${moveLabel} puts your ${PIECE_NAMES[piece]} on ${to} where ${oppRefLabel} can simply win it.`);
-    } else if (refutationMove.captured && PIECE_VALUES[refutationMove.captured] >= 3) {
-      // Opponent captures another valuable piece we ignored
+      whatHappened = `${moveLabel} places your ${PIECE_NAMES[piece]} directly onto ${to}, where ${oppRefLabel} can capture it cleanly.`;
+      advice = `Pause 3 seconds before clicking to scan every enemy pawn, bishop, knight, rook, and queen aimed at your destination square (${to}). ${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)}`;
+      voiceClip = 'tip_hung_piece';
+    } else if (refMove.captured && PIECE_VALUES[refMove.captured] >= 3) {
       tags.push('ignored-threat');
-      parts.push(`You ignored a direct threat: ${oppRefLabel} wins your ${PIECE_NAMES[refutationMove.captured]} on ${refutationMove.to}.`);
+      whatHappened = `${moveLabel} left your ${PIECE_NAMES[refMove.captured]} on ${refMove.to} exposed to ${oppRefLabel}.`;
+      advice = `Before launching your own plan, always ask: "Which of my pieces is the opponent threatening right now?" ${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)}`;
+      voiceClip = 'tip_ignored_threat';
     } else if (piece !== 'p' && piece !== 'k') {
-      // Check if the refutation attacks the piece we just moved and leaves it with no safe square (trapped!)
       try {
         const afterRef = new Chess(fenAfter);
         afterRef.move({
-          from: refutationUci.slice(0, 2),
-          to: refutationUci.slice(2, 4),
-          promotion: refutationUci.length > 4 ? refutationUci[4] : undefined
+          from: refUci.slice(0, 2),
+          to: refUci.slice(2, 4),
+          promotion: refUci.length > 4 ? refUci[4] : undefined
         });
-        const attackedNow = afterRef.isAttacked(to, oppColor);
-        if (attackedNow) {
-          const escapeMoves = afterRef.moves({ square: to, verbose: true });
-          const safeEscapes = escapeMoves.filter((m) => {
-            const sim = new Chess(afterRef.fen());
-            sim.move(m);
-            return !sim.isAttacked(m.to, oppColor);
+        if (afterRef.isAttacked(to, oppColor)) {
+          const escapes = afterRef.moves({ square: to, verbose: true }).filter((m) => {
+            const s2 = new Chess(afterRef.fen());
+            s2.move(m);
+            return !s2.isAttacked(m.to, oppColor);
           });
-          if (safeEscapes.length === 0) {
+          if (escapes.length === 0) {
             tags.push('trapped-piece');
-            parts.push(`After ${moveLabel}, ${oppRefLabel} attacks your ${PIECE_NAMES[piece]} on ${to} and it has no safe square left — it gets trapped.`);
+            whatHappened = `Advancing with ${moveLabel} walks into ${oppRefLabel}, trapping your ${PIECE_NAMES[piece]} on ${to} with zero safe retreat squares.`;
+            advice = `Before jumping a knight or queen forward, always verify its escape route if a pawn attacks it next turn. ${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)}`;
+            voiceClip = 'tip_trapped_piece';
           } else {
             tags.push('exposed-piece');
-            parts.push(`${moveLabel} lets ${oppRefLabel} attack your ${PIECE_NAMES[piece]} with tempo and take over the initiative.`);
+            whatHappened = `${moveLabel} lets the opponent play ${oppRefLabel} with tempo, kicking your ${PIECE_NAMES[piece]} around for free.`;
+            advice = `${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)}`;
+            voiceClip = 'tip_exposed_piece';
           }
         }
       } catch {
@@ -457,64 +725,66 @@ function generateCoachNote(entry, prevEntry) {
     }
   }
 
-  // 4. Check if the engine's best move was a winning capture or check that we missed
-  if (bestUci && bestUci.length >= 4 && parts.length === 0) {
+  // 4. Missed tactical capture / check, or early queen / opening principle slip
+  if (!whatHappened && bestUci && bestUci.length >= 4) {
     try {
-      const testBest = new Chess(fenBefore);
-      const bm = testBest.move({
+      const tb = new Chess(fenBefore);
+      const bm = tb.move({
         from: bestUci.slice(0, 2),
         to: bestUci.slice(2, 4),
         promotion: bestUci.length > 4 ? bestUci[4] : undefined
       });
-      if (bm && bm.captured) {
+      if (bm && (bm.captured || bm.san.includes('+'))) {
         tags.push('missed-tactic');
-        parts.push(`You missed a strong capture: ${bestLabel} wins the ${PIECE_NAMES[bm.captured]} on ${bm.to} cleanly.`);
-      } else if (bm && bm.san.includes('+')) {
-        tags.push('missed-tactic');
-        parts.push(`${bestLabel} delivered an important check that kept the pressure on.`);
+        whatHappened = `${moveLabel} plays too quietly when you had a forcing tactical shot available.`;
+        advice = `${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)} Scan every Check and Capture first on every turn!`;
+        voiceClip = 'tip_missed_tactic';
       }
     } catch {
       // ignore
     }
   }
 
-  // 5. Fallback clear positional explanation
-  if (parts.length === 0) {
+  if (!whatHappened && isOpening && piece === 'q' && countUnmovedMinors(boardBefore, color) >= 2) {
+    tags.push('exposed-piece');
+    whatHappened = `${moveLabel} brings your queen out too early while minor pieces are still undeveloped on your back rank.`;
+    advice = `${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)} Develop knights and bishops before committing the queen.`;
+    voiceClip = 'turn_early_queen';
+  }
+
+  if (!whatHappened) {
     tags.push('positional');
-    const refText = refutationMove
-      ? ` It allows ${color === 'w' ? `${moveNumber}...` : `${moveNumber + 1}.`}${refutationMove.san}.`
-      : '';
-    parts.push(`${moveLabel} gives up significant ground (${Math.round(winDrop)}% win-chance drop).${refText}`);
+    const oppFollow = refMove ? ` and allows ${color === 'w' ? `${moveNumber}...` : `${moveNumber + 1}.`}${refMove.san} to seize active play` : '';
+    whatHappened = `${moveLabel} loses coordination (${Math.round(winDrop)}% win-chance drop)${oppFollow}.`;
+    advice = explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber);
+    voiceClip = 'tip_positional';
   }
 
-  // 6. Always recommend the engine's better move
-  if (bestLabel && !parts.join(' ').includes(bestLabel)) {
-    parts.push(`${bestLabel} was the stronger choice here.`);
-  }
-
-  // 7. Time management observation
+  // Rushed clock warning
   if (timeSpent !== null && timeSpent <= 10 && clockAfter !== null && clockAfter >= 120 && (classification === 'mistake' || classification === 'blunder')) {
     tags.push('rushed-move');
-    parts.push(`You spent only ${formatSpent(timeSpent)} on this move with ${formatClock(clockAfter)} still on your clock — slow down for 15 seconds on forcing turns.`);
+    advice += ` Also notice the clock: you spent only ${formatSpent(timeSpent)} here with ${formatClock(clockAfter)} left — take 15–20 seconds on forcing turns.`;
+    if (voiceClip === 'tip_positional' || voiceClip === 'mistake') {
+      voiceClip = 'tip_rushed_move';
+    }
   }
 
-  const headlineMap = {
-    inaccuracy: `Inaccuracy: ${moveLabel}`,
+  const labelMap = {
+    inaccuracy: `Small Slip: ${moveLabel}`,
     mistake: `Mistake: ${moveLabel}`,
-    blunder: `Big turning point: ${moveLabel}`
+    blunder: `Turning Point: ${moveLabel}`
   };
 
   return {
-    headline: headlineMap[classification] || moveLabel,
-    body: parts.join(' '),
-    tags
+    headline: labelMap[classification] || moveLabel,
+    whatHappened,
+    advice,
+    body: `${whatHappened} ${advice}`,
+    tags,
+    voiceClip
   };
 }
 
-/**
- * Analyze a full game using StockfishEngine.
- * Calls `onProgress(donePlies, totalPlies, statusText)` during evaluation.
- */
 export async function analyzeGame(game, engine, { depth = 12, onProgress = null, signal = null } = {}) {
   const chess = new Chess();
   try {
@@ -530,7 +800,6 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
 
   const { clocks, spent, baseSec } = parsePgnClocks(game.pgn, game.timeControl);
 
-  // Build FEN list for every ply (0 = startpos, i+1 = after move i)
   const replay = new Chess();
   const fens = [replay.fen()];
   for (const m of verboseMoves) {
@@ -551,7 +820,6 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
       onProgress(i, totalPositions, `Analyzing move ${Math.ceil(i / 2)} of ${Math.ceil((totalPositions - 1) / 2)} (depth ${depth})...`);
     }
 
-    // Check if terminal position (checkmate / stalemate)
     const posCheck = new Chess(fens[i]);
     if (posCheck.isCheckmate()) {
       const loser = posCheck.turn();
@@ -563,13 +831,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
         depth
       });
     } else if (posCheck.isDraw()) {
-      evals.push({
-        whiteCp: 0,
-        whiteMate: null,
-        bestMove: '',
-        pv: [],
-        depth
-      });
+      evals.push({ whiteCp: 0, whiteMate: null, bestMove: '', pv: [], depth });
     } else {
       const res = await engine.analyze(fens[i], { depth });
       evals.push(res);
@@ -577,7 +839,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
   }
 
   if (onProgress) {
-    onProgress(totalPositions, totalPositions, 'Building coaching notes...');
+    onProgress(totalPositions, totalPositions, 'Writing turn-by-turn coaching notes...');
   }
 
   const moves = [];
@@ -642,7 +904,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
       timeSpent: spent[i] ?? null
     };
 
-    entry.coach = generateCoachNote(entry, moves[i - 1] || null);
+    entry.coach = generateCoachNote(entry, game.userColor);
     moves.push(entry);
   }
 
@@ -650,7 +912,6 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
   const whiteAccuracy = avg(whiteAccs);
   const blackAccuracy = avg(blackAccs);
 
-  // Pick key turning points for the USER's side (sorted by ply)
   const userMoves = moves.filter((m) => m.color === game.userColor);
   const keyMoments = userMoves
     .filter((m) => m.classification === 'blunder' || m.classification === 'mistake' || (m.classification === 'inaccuracy' && m.winDrop >= 10))
@@ -658,12 +919,10 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     .slice(0, 8)
     .sort((a, b) => a.ply - b.ply);
 
-  // If the user played a super clean game, still include top 3 moments to review
   const walkthroughMoments = keyMoments.length
     ? keyMoments
     : userMoves.slice().sort((a, b) => b.winDrop - a.winDrop).slice(0, 3).sort((a, b) => a.ply - b.ply);
 
-  // Summarize game-level habits & time usage
   const myTagCounts = {};
   for (const m of userMoves) {
     for (const t of m.coach.tags) {
@@ -690,12 +949,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     counts,
     walkthroughMoments,
     myTagCounts,
-    timeStats: {
-      baseSec,
-      endClock,
-      avgMoveTime,
-      rushedMistakes
-    },
+    timeStats: { baseSec, endClock, avgMoveTime, rushedMistakes },
     habits: buildCoachingHabits(myTagCounts, { endClock, rushedMistakes, baseSec }),
     strengths: buildStrengths(userMoves, counts[game.userColor])
   };
@@ -823,7 +1077,7 @@ function saveReviewToHistory(summary) {
     filtered.unshift(record);
     localStorage.setItem(HISTORY_KEY, JSON.stringify(filtered.slice(0, 40)));
   } catch {
-    // ignore storage quota errors
+    // ignore
   }
 }
 
