@@ -4,6 +4,7 @@
 import { Chess } from './vendor/chess.js';
 import { PIECE_SVG } from './pieces.js';
 import { StockfishEngine } from './engine.js';
+import { buildTelestratorSvg } from './visuals.js';
 import {
   fetchChessComGames,
   parsePastedInput,
@@ -53,6 +54,9 @@ const state = {
   hintSquare: null,
   activeTab: 'moves',
   voiceEnabled: true,
+  visualsEnabled: true,
+  visualBeatPhase: 'beat2',
+  beatTimer: null,
   activeAudio: null,
 
   // Interactive Turning Points & Practice Drills
@@ -110,6 +114,7 @@ const el = {
   evalFillWhite: document.getElementById('evalFillWhite'),
   evalScoreLabel: document.getElementById('evalScoreLabel'),
   chessboard: document.getElementById('chessboard'),
+  telestratorLayer: document.getElementById('telestratorLayer'),
   boardWrap: document.getElementById('boardWrap'),
   btnFirst: document.getElementById('btnFirst'),
   btnPrev: document.getElementById('btnPrev'),
@@ -118,6 +123,7 @@ const el = {
   btnLast: document.getElementById('btnLast'),
   btnNarrate: document.getElementById('btnNarrate'),
   paceSelect: document.getElementById('paceSelect'),
+  btnVisuals: document.getElementById('btnVisuals'),
   btnPauseNarration: document.getElementById('btnPauseNarration'),
   btnStopNarration: document.getElementById('btnStopNarration'),
   narrationBanner: document.getElementById('narrationBanner'),
@@ -141,6 +147,9 @@ const el = {
   blackCounts: document.getElementById('blackCounts'),
 
   calicoAvatar: document.getElementById('calicoAvatar'),
+  voiceEq: document.getElementById('voiceEq'),
+  blockOnBoard: document.getElementById('blockOnBoard'),
+  blockAdvice: document.getElementById('blockAdvice'),
   moveBadge: document.getElementById('moveBadge'),
   turnOwnerTag: document.getElementById('turnOwnerTag'),
   moveTimeTag: document.getElementById('moveTimeTag'),
@@ -192,6 +201,12 @@ function getCurrentPace() {
   return PACE_CONFIG[el.paceSelect?.value] || PACE_CONFIG.slow;
 }
 
+function setSpeakingUi(isSpeaking) {
+  el.calicoAvatar?.classList.toggle('speaking', isSpeaking);
+  el.narrationAvatar?.classList.toggle('speaking', isSpeaking);
+  el.voiceEq?.classList.toggle('active', isSpeaking);
+}
+
 function stopCalicoAudio() {
   if (state.activeAudio) {
     try {
@@ -202,8 +217,7 @@ function stopCalicoAudio() {
     }
     state.activeAudio = null;
   }
-  el.calicoAvatar?.classList.remove('speaking');
-  el.narrationAvatar?.classList.remove('speaking');
+  setSpeakingUi(false);
 }
 
 function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
@@ -214,16 +228,14 @@ function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
       const audio = new Audio(`./audio/calico/${clipKey}.mp3`);
       audio.playbackRate = rate || getCurrentPace().speechRate;
       state.activeAudio = audio;
-      el.calicoAvatar?.classList.add('speaking');
-      el.narrationAvatar?.classList.add('speaking');
+      setSpeakingUi(true);
       let finished = false;
       const done = () => {
         if (finished) return;
         finished = true;
         if (state.activeAudio === audio) {
           state.activeAudio = null;
-          el.calicoAvatar?.classList.remove('speaking');
-          el.narrationAvatar?.classList.remove('speaking');
+          setSpeakingUi(false);
         }
         resolve();
       };
@@ -327,7 +339,58 @@ function toggleAutoPlay() {
   }, 1400);
 }
 
-// --- Slowed-Down Turn-by-Turn Voiced Narration ---
+function clearBeatChoreography() {
+  if (state.beatTimer) {
+    clearTimeout(state.beatTimer);
+    state.beatTimer = null;
+  }
+  el.blockOnBoard?.classList.remove('active-beat');
+  el.blockAdvice?.classList.remove('active-beat');
+}
+
+/**
+ * Choreograph a 2-beat animated visual presentation on the board & advice cards:
+ * Beat 1 (0.0s): "On the Board" lights up + move trajectory, zones, and threat/refutation rays draw in.
+ * Beat 2 (1.35s): "Captain Calico's Advice" lights up + recommended plan curve smoothly draws in.
+ */
+function triggerTwoBeatVisuals(beatDelayMs = 1350) {
+  clearBeatChoreography();
+  if (!state.analysis || state.ply === 0 || isInteractiveMode()) {
+    state.visualBeatPhase = 'beat2';
+    renderTelestrator();
+    return;
+  }
+
+  state.visualBeatPhase = 'beat1';
+  el.blockOnBoard?.classList.add('active-beat');
+  renderTelestrator();
+
+  state.beatTimer = setTimeout(() => {
+    state.visualBeatPhase = 'beat2';
+    el.blockOnBoard?.classList.remove('active-beat');
+    el.blockAdvice?.classList.add('active-beat');
+    renderTelestrator();
+  }, beatDelayMs);
+}
+
+function renderTelestrator() {
+  if (!el.telestratorLayer) return;
+  // Always keep board 100% clean when user is actively solving a puzzle or testing a custom move!
+  if (!state.visualsEnabled || !state.analysis || state.ply === 0 || isInteractiveMode() || state.customBoardFen) {
+    el.telestratorLayer.innerHTML = '';
+    return;
+  }
+  const entry = state.analysis.moves[state.ply - 1];
+  if (!entry) {
+    el.telestratorLayer.innerHTML = '';
+    return;
+  }
+  el.telestratorLayer.innerHTML = buildTelestratorSvg(entry, {
+    flipped: state.flipped,
+    userColor: state.analysis.game.userColor,
+    phase: state.visualBeatPhase
+  });
+}
 async function waitWithPause(ms, token) {
   const step = 120;
   let elapsed = 0;
@@ -370,13 +433,11 @@ function togglePauseNarration() {
   el.btnPauseNarration.textContent = state.narrationPaused ? '▶ Resume' : '⏸ Pause';
   if (state.narrationPaused && state.activeAudio) {
     try { state.activeAudio.pause(); } catch { /* ignore */ }
-    el.calicoAvatar?.classList.remove('speaking');
-    el.narrationAvatar?.classList.remove('speaking');
+    setSpeakingUi(false);
   } else if (!state.narrationPaused && state.activeAudio) {
     try {
       state.activeAudio.play();
-      el.calicoAvatar?.classList.add('speaking');
-      el.narrationAvatar?.classList.add('speaking');
+      setSpeakingUi(true);
     } catch { /* ignore */ }
   }
 }
@@ -393,10 +454,15 @@ async function startNarration() {
   state.narrationPaused = false;
   const token = ++state.narrationToken;
 
+  // Ensure both voice and animated tactical visuals are on when user starts Narrate Game
   if (!state.voiceEnabled) {
     state.voiceEnabled = true;
     el.voiceToggleBtn.setAttribute('aria-pressed', 'true');
     el.voiceToggleBtn.textContent = '🔊 Calico Voice';
+  }
+  if (!state.visualsEnabled) {
+    state.visualsEnabled = true;
+    el.btnVisuals?.setAttribute('aria-pressed', 'true');
   }
 
   el.btnNarrate.classList.add('active');
@@ -570,6 +636,7 @@ function renderBoard() {
 
   renderEvalBar();
   renderPlayerStrips(board);
+  renderTelestrator();
 }
 
 function renderEvalBar() {
@@ -811,6 +878,7 @@ function jumpToPly(ply, { keepPlaying = false, keepNarrating = false } = {}) {
   renderEvalGraph();
   renderCurrentMoveNote();
   highlightActiveMoveRow();
+  triggerTwoBeatVisuals(keepNarrating ? 1450 : 950);
 
   if (!keepPlaying && !keepNarrating && state.ply > 0) {
     const curM = state.analysis.moves[state.ply - 1];
@@ -1331,8 +1399,16 @@ function bindEvents() {
       playCalicoClip(g?.outcome === 'win' ? 'intro_win' : (g?.outcome === 'loss' ? 'intro_loss' : 'intro_draw'), { force: true });
       return;
     }
+    triggerTwoBeatVisuals(1300);
     const m = state.analysis.moves[state.ply - 1];
     playCalicoClip(getClipForMove(m), { force: true });
+  });
+
+  el.btnVisuals.addEventListener('click', () => {
+    state.visualsEnabled = !state.visualsEnabled;
+    el.btnVisuals.setAttribute('aria-pressed', String(state.visualsEnabled));
+    if (!state.visualsEnabled) clearBeatChoreography();
+    renderTelestrator();
   });
 
   el.wtSpeakTipBtn.addEventListener('click', () => {

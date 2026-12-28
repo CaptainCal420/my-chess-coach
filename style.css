@@ -551,6 +551,143 @@ body {
   color: var(--sq-light);
 }
 
+/* Broadcast Animated Telestrator SVG Layer */
+.telestrator-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+  overflow: visible;
+}
+
+@keyframes teleDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes teleFadeSettle {
+  0%, 55% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0.52;
+  }
+}
+
+@keyframes teleHeadPop {
+  0%, 55% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes teleDashFlow {
+  from {
+    stroke-dashoffset: 38;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes teleSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes telePulseRing {
+  0%, 100% {
+    opacity: 0.88;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes teleZoneBreathe {
+  0%, 100% {
+    opacity: 0.88;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+@keyframes teleBadgeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes teleBurst {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.7);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+.tele-draw-line {
+  animation: teleDraw 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tele-fade-settle {
+  animation: teleFadeSettle 2.2s ease forwards;
+}
+
+.tele-head-appear path {
+  animation: teleBadgeIn 0.32s ease 0.38s both;
+}
+
+.tele-flow-dash {
+  animation: teleDashFlow 0.95s linear infinite;
+}
+
+.tele-spin-slow {
+  animation: teleSpin 9s linear infinite;
+}
+
+.tele-pulse {
+  animation: telePulseRing 1.9s ease-in-out infinite;
+}
+
+.tele-zone-breathe {
+  animation: teleZoneBreathe 2.4s ease-in-out infinite;
+}
+
+.tele-badge-pop {
+  animation: teleBadgeIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tele-beat2-enter {
+  animation: teleBadgeIn 0.38s ease both;
+}
+
+.tele-burst-ring {
+  animation: teleBurst 1.6s ease-out infinite;
+}
+
 /* Transport & Scrubber Card */
 .transport-card {
   background: var(--surface);
@@ -881,12 +1018,52 @@ body {
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   padding: 10px 13px;
+  transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
 }
 
 .advice-block.advice-highlight {
   background: linear-gradient(90deg, rgba(228, 180, 84, 0.1), rgba(46, 196, 122, 0.06));
   border-color: rgba(228, 180, 84, 0.38);
 }
+
+.advice-block.active-beat {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 0 1px rgba(247, 205, 112, 0.45), 0 6px 18px rgba(228, 180, 84, 0.16);
+}
+
+/* Animated 5-bar Golden Voice Equalizer */
+.voice-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 14px;
+  margin-left: 4px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.voice-eq.active {
+  opacity: 1;
+}
+
+.voice-eq i {
+  display: block;
+  width: 2.5px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--accent), var(--gold-bright));
+}
+
+@keyframes eqBounce {
+  0%, 100% { height: 4px; }
+  50% { height: 14px; }
+}
+
+.voice-eq.active i:nth-child(1) { animation: eqBounce 0.58s ease-in-out infinite 0s; }
+.voice-eq.active i:nth-child(2) { animation: eqBounce 0.46s ease-in-out infinite 0.12s; }
+.voice-eq.active i:nth-child(3) { animation: eqBounce 0.62s ease-in-out infinite 0.22s; }
+.voice-eq.active i:nth-child(4) { animation: eqBounce 0.5s ease-in-out infinite 0.08s; }
+.voice-eq.active i:nth-child(5) { animation: eqBounce 0.55s ease-in-out infinite 0.18s; }
 
 .advice-kicker {
   display: block;
