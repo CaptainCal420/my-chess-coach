@@ -201,10 +201,25 @@ function getCurrentPace() {
   return PACE_CONFIG[el.paceSelect?.value] || PACE_CONFIG.slow;
 }
 
-function setSpeakingUi(isSpeaking) {
+const HYPE_CLIPS = new Set([
+  'checkmate', 'intro_win', 'turn_capture_win', 'turn_check',
+  'best', 'correct_1', 'correct_2', 'correct_3', 'opp_mistake', 'turn_pin'
+]);
+
+const HEARTBREAK_CLIPS = new Set([
+  'intro_loss', 'blunder', 'mistake', 'tip_hung_piece', 'tip_missed_mate',
+  'tip_trapped_piece', 'tip_ignored_threat', 'tip_rushed_move', 'tip_king_safety', 'wrong_1', 'wrong_2'
+]);
+
+function setSpeakingUi(isSpeaking, mood = null) {
   el.calicoAvatar?.classList.toggle('speaking', isSpeaking);
   el.narrationAvatar?.classList.toggle('speaking', isSpeaking);
   el.voiceEq?.classList.toggle('active', isSpeaking);
+
+  el.calicoAvatar?.classList.toggle('mood-hype', isSpeaking && mood === 'hype');
+  el.calicoAvatar?.classList.toggle('mood-heartbreak', isSpeaking && mood === 'heartbreak');
+  el.narrationBanner?.classList.toggle('mood-hype', isSpeaking && mood === 'hype');
+  el.narrationBanner?.classList.toggle('mood-heartbreak', isSpeaking && mood === 'heartbreak');
 }
 
 function stopCalicoAudio() {
@@ -217,25 +232,32 @@ function stopCalicoAudio() {
     }
     state.activeAudio = null;
   }
-  setSpeakingUi(false);
+  setSpeakingUi(false, null);
 }
 
 function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
   if ((!state.voiceEnabled && !force) || !clipKey) return Promise.resolve();
   stopCalicoAudio();
+  const mood = HYPE_CLIPS.has(clipKey) ? 'hype' : (HEARTBREAK_CLIPS.has(clipKey) ? 'heartbreak' : null);
+  // Dynamic emotional pacing: hype bursts slightly punchier, disappointment slightly heavier/slower
+  const baseRate = rate || getCurrentPace().speechRate;
+  const emoRate = mood === 'hype'
+    ? Math.min(1.06, baseRate + 0.06)
+    : (mood === 'heartbreak' ? Math.max(0.88, baseRate - 0.04) : baseRate);
+
   return new Promise((resolve) => {
     try {
-      const audio = new Audio(`./audio/calico/${clipKey}.mp3`);
-      audio.playbackRate = rate || getCurrentPace().speechRate;
+      const audio = new Audio(`./audio/calico/${clipKey}.mp3?v=2`);
+      audio.playbackRate = emoRate;
       state.activeAudio = audio;
-      setSpeakingUi(true);
+      setSpeakingUi(true, mood);
       let finished = false;
       const done = () => {
         if (finished) return;
         finished = true;
         if (state.activeAudio === audio) {
           state.activeAudio = null;
-          setSpeakingUi(false);
+          setSpeakingUi(false, null);
         }
         resolve();
       };

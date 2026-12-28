@@ -788,6 +788,29 @@ body {
   border: 1px solid rgba(228, 180, 84, 0.52);
   border-radius: var(--radius);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.25s, background 0.25s, box-shadow 0.25s;
+}
+
+.narration-banner.mood-hype {
+  background: linear-gradient(95deg, rgba(0, 255, 136, 0.18), rgba(228, 180, 84, 0.16), rgba(23, 28, 38, 0.96));
+  border-color: #00ff88;
+  box-shadow: 0 0 22px rgba(0, 255, 136, 0.24);
+}
+
+.narration-banner.mood-heartbreak {
+  background: linear-gradient(95deg, rgba(255, 42, 85, 0.22), rgba(23, 28, 38, 0.96));
+  border-color: #ff2a55;
+  box-shadow: 0 0 22px rgba(255, 42, 85, 0.24);
+}
+
+.calico-avatar.mood-hype {
+  border-color: #00ff88;
+  box-shadow: 0 0 0 4px rgba(0, 255, 136, 0.42), 0 0 24px rgba(0, 255, 136, 0.5);
+}
+
+.calico-avatar.mood-heartbreak {
+  border-color: #ff2a55;
+  box-shadow: 0 0 0 4px rgba(255, 42, 85, 0.42), 0 0 24px rgba(255, 42, 85, 0.5);
 }
 
 .narration-avatar {
