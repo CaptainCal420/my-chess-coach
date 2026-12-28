@@ -69,51 +69,55 @@ function buildTrimmedCurve(fromSq, toSq, flipped, { curvature = 0.16, startTrim 
   };
 }
 
-function renderChevronHead(x, y, angleDeg, color, cls = '') {
+function renderChevronHead(x, y, angleDeg, color, casingColor = 'rgba(8, 12, 20, 0.9)', cls = '') {
   return `<g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) rotate(${angleDeg.toFixed(1)})" class="${cls}">
-    <path d="M -13 -8 L 3 0 L -13 8" fill="none" stroke="${color}" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M -15 -9.5 L 4 0 L -15 9.5" fill="none" stroke="${casingColor}" stroke-width="8.4" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M -15 -9.5 L 4 0 L -15 9.5" fill="none" stroke="${color}" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" />
   </g>`;
 }
 
 function renderPerimeterRing(sq, flipped, color, variant = 'pulse') {
   const c = sqCenter(sq, flipped);
+  const darkRing = 'rgba(8, 12, 20, 0.85)';
   if (variant === 'danger') {
     return `<g class="tele-reticle-danger" transform="translate(${c.x}, ${c.y})">
-      <circle r="41" fill="none" stroke="${color}" stroke-width="2.6" stroke-dasharray="14 8" class="tele-spin-slow" />
-      <circle r="34" fill="rgba(239, 83, 80, 0.12)" stroke="${color}" stroke-width="2" class="tele-pulse" />
+      <circle r="41" fill="none" stroke="${darkRing}" stroke-width="5.8" stroke-dasharray="14 8" class="tele-spin-slow" />
+      <circle r="41" fill="none" stroke="${color}" stroke-width="3.2" stroke-dasharray="14 8" class="tele-spin-slow" />
+      <circle r="34" fill="rgba(255, 42, 85, 0.18)" stroke="${color}" stroke-width="2.6" class="tele-pulse" />
     </g>`;
   }
   if (variant === 'target') {
     return `<g class="tele-reticle-target" transform="translate(${c.x}, ${c.y})">
-      <circle r="39" fill="rgba(46, 196, 122, 0.1)" stroke="${color}" stroke-width="2.6" class="tele-pulse" />
-      <circle r="45" fill="none" stroke="${color}" stroke-width="1.4" stroke-dasharray="6 8" opacity="0.75" class="tele-spin-slow" />
+      <circle r="39" fill="rgba(0, 255, 136, 0.16)" stroke="${darkRing}" stroke-width="6" class="tele-pulse" />
+      <circle r="39" fill="none" stroke="${color}" stroke-width="3.4" class="tele-pulse" />
+      <circle r="45" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="7 7" class="tele-spin-slow" />
     </g>`;
   }
   return `<g transform="translate(${c.x}, ${c.y})">
-    <circle r="38" fill="none" stroke="${color}" stroke-width="2.2" opacity="0.65" class="tele-pulse" />
+    <circle r="38" fill="none" stroke="${darkRing}" stroke-width="5.2" class="tele-pulse" />
+    <circle r="38" fill="none" stroke="${color}" stroke-width="2.8" class="tele-pulse" />
   </g>`;
 }
 
-function renderCalloutBadge(sq, flipped, label, theme = 'gold') {
+function renderCalloutBadge(sq, flipped, label, theme = 'cyan') {
   const tl = sqTopLeft(sq, flipped);
   const colors = {
-    gold: { bg: 'rgba(20, 16, 10, 0.88)', border: '#f7cd70', text: '#fde68a' },
-    red: { bg: 'rgba(32, 10, 14, 0.9)', border: '#ff6b6b', text: '#fecaca' },
-    green: { bg: 'rgba(9, 28, 20, 0.9)', border: '#34d399', text: '#a7f3d0' },
-    cyan: { bg: 'rgba(10, 24, 36, 0.9)', border: '#4cc9f0', text: '#bae6fd' }
+    gold: { bg: '#10141d', border: '#00e5ff', text: '#7ef9ff' },
+    red: { bg: '#1f060d', border: '#ff2a55', text: '#ffd1dc' },
+    green: { bg: '#041f13', border: '#00ff88', text: '#b8ffe0' },
+    cyan: { bg: '#071929', border: '#00e5ff', text: '#b8f7ff' }
   };
-  const c = colors[theme] || colors.gold;
-  const width = Math.max(54, label.length * 8.4 + 14);
-  // Position neatly along top edge of square (or bottom edge if top row) so piece face stays visible
+  const c = colors[theme] || colors.cyan;
+  const width = Math.max(58, label.length * 8.6 + 16);
   const bx = Math.max(6, Math.min(794 - width, tl.x + 50 - width / 2));
-  const by = tl.y < 80 ? tl.y + 76 : tl.y + 4;
+  const by = tl.y < 80 ? tl.y + 75 : tl.y + 3;
 
   return `<g class="tele-badge-pop">
-    <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${width.toFixed(1)}" height="20" rx="6"
-          fill="${c.bg}" stroke="${c.border}" stroke-width="1.4" />
-    <text x="${(bx + width / 2).toFixed(1)}" y="${(by + 13.8).toFixed(1)}"
-          text-anchor="middle" fill="${c.text}" font-size="11.2" font-weight="800"
-          font-family="Plus Jakarta Sans, system-ui, sans-serif" letter-spacing="0.4">${label}</text>
+    <rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${width.toFixed(1)}" height="21" rx="6"
+          fill="${c.bg}" stroke="${c.border}" stroke-width="1.8" />
+    <text x="${(bx + width / 2).toFixed(1)}" y="${(by + 14.5).toFixed(1)}"
+          text-anchor="middle" fill="${c.text}" font-size="11.4" font-weight="800"
+          font-family="Plus Jakarta Sans, system-ui, sans-serif" letter-spacing="0.45">${label}</text>
   </g>`;
 }
 
@@ -195,41 +199,40 @@ export function buildTelestratorSvg(entry, { flipped = false, userColor = 'w', p
   if (!entry) return '';
 
   const defs = `<defs>
-    <filter id="teleGlowGold" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="3.5" result="blur" />
-      <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+    <filter id="teleGlowCyan" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.75" />
     </filter>
-    <filter id="teleGlowRed" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="4" result="blur" />
-      <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+    <filter id="teleGlowRed" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.8" />
     </filter>
-    <filter id="teleGlowGreen" x="-25%" y="-25%" width="150%" height="150%">
-      <feGaussianBlur stdDeviation="3.8" result="blur" />
-      <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+    <filter id="teleGlowGreen" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.8" />
     </filter>
     <linearGradient id="rookBeamGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#f7cd70" stop-opacity="0.03" />
-      <stop offset="50%" stop-color="#f7cd70" stop-opacity="0.2" />
-      <stop offset="100%" stop-color="#f7cd70" stop-opacity="0.03" />
+      <stop offset="0%" stop-color="#00e5ff" stop-opacity="0.06" />
+      <stop offset="50%" stop-color="#00e5ff" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#00e5ff" stop-opacity="0.06" />
     </linearGradient>
   </defs>`;
 
   const layers = [];
+  const badges = [];
   const isUser = entry.color === userColor;
   const isSlip = entry.classification === 'blunder' || entry.classification === 'mistake' || entry.classification === 'inaccuracy';
 
-  // --- 1. Strategic Zone Overlays (Center Box / Rook File Beam / Castling Shield / Checkmate Burst) ---
+  // --- 1. Strategic Zone Overlays (High-Contrast Electric Cyan + Dark Casing) ---
   const voiceClip = entry.coach?.voiceClip || '';
 
   if (voiceClip === 'turn_center_open' || (entry.moveNumber <= 3 && entry.piece === 'p' && ['d4', 'e4', 'd5', 'e5'].includes(entry.to))) {
-    // 2x2 glowing center-control quadrant frame (d4, e4, d5, e5 => cols 3..4, rows 3..4 regardless of flip!)
-    layers.push(`<rect x="203" y="203" width="394" height="394" rx="14" fill="none" stroke="rgba(247, 205, 112, 0.14)" stroke-width="1.5" stroke-dasharray="8 8" />`);
     layers.push(`<rect x="302" y="302" width="196" height="196" rx="10"
-      fill="rgba(247, 205, 112, 0.08)" stroke="#f7cd70" stroke-width="2.4"
-      stroke-dasharray="12 8" class="tele-zone-breathe" />`);
+      fill="rgba(0, 229, 255, 0.1)" stroke="rgba(8, 12, 20, 0.85)" stroke-width="6"
+      stroke-dasharray="14 9" class="tele-zone-breathe" />`);
+    layers.push(`<rect x="302" y="302" width="196" height="196" rx="10"
+      fill="none" stroke="#00e5ff" stroke-width="3.2"
+      stroke-dasharray="14 9" class="tele-zone-breathe" />`);
     layers.push(`<g class="tele-badge-pop">
-      <rect x="336" y="278" width="128" height="20" rx="6" fill="rgba(20, 16, 10, 0.88)" stroke="#f7cd70" stroke-width="1.4" />
-      <text x="400" y="291.8" text-anchor="middle" fill="#fde68a" font-size="10.8" font-weight="800"
+      <rect x="334" y="276" width="132" height="22" rx="6" fill="#071929" stroke="#00e5ff" stroke-width="1.8" />
+      <text x="400" y="291" text-anchor="middle" fill="#b8f7ff" font-size="11" font-weight="800"
         font-family="Plus Jakarta Sans, system-ui, sans-serif" letter-spacing="0.9">CENTER CONTROL</text>
     </g>`);
   }
@@ -237,48 +240,54 @@ export function buildTelestratorSvg(entry, { flipped = false, userColor = 'w', p
   if (voiceClip === 'turn_rook_file' || (entry.piece === 'r' && !entry.captured && !isSlip)) {
     const c = sqCenter(entry.to, flipped);
     layers.push(`<rect x="${c.col * 100 + 8}" y="8" width="84" height="784" rx="10"
-      fill="url(#rookBeamGrad)" stroke="rgba(247, 205, 112, 0.35)" stroke-width="1.6" stroke-dasharray="10 8" class="tele-zone-breathe" />`);
+      fill="url(#rookBeamGrad)" stroke="#00e5ff" stroke-width="2.6" stroke-dasharray="12 8" class="tele-zone-breathe" />`);
   }
 
   if (entry.san === 'O-O' || entry.san === 'O-O-O') {
-    // Protective fortress shield over castled king & pawn wall
     const kCenter = sqCenter(entry.to, flipped);
     const shieldRank = entry.color === 'w' ? '2' : '7';
     const shieldFiles = entry.san === 'O-O' ? ['f', 'g', 'h'] : ['a', 'b', 'c'];
     for (const sf of shieldFiles) {
       const tl = sqTopLeft(`${sf}${shieldRank}`, flipped);
       layers.push(`<rect x="${tl.x + 6}" y="${tl.y + 6}" width="88" height="88" rx="10"
-        fill="rgba(76, 201, 240, 0.1)" stroke="#4cc9f0" stroke-width="1.8" stroke-dasharray="8 6" class="tele-zone-breathe" />`);
+        fill="rgba(0, 229, 255, 0.14)" stroke="rgba(8, 12, 20, 0.8)" stroke-width="5" stroke-dasharray="9 6" />`);
+      layers.push(`<rect x="${tl.x + 6}" y="${tl.y + 6}" width="88" height="88" rx="10"
+        fill="none" stroke="#00e5ff" stroke-width="2.6" stroke-dasharray="9 6" class="tele-zone-breathe" />`);
     }
-    layers.push(renderCalloutBadge(entry.to, flipped, 'KING SAFE', 'cyan'));
-    layers.push(`<circle cx="${kCenter.x}" cy="${kCenter.y}" r="42" fill="none" stroke="#4cc9f0" stroke-width="2.4" class="tele-pulse" />`);
+    badges.push(renderCalloutBadge(entry.to, flipped, 'KING SAFE', 'cyan'));
+    layers.push(`<circle cx="${kCenter.x}" cy="${kCenter.y}" r="42" fill="none" stroke="#00e5ff" stroke-width="3.2" class="tele-pulse" />`);
   }
 
-  // --- 2. Trajectory Arc of the Move Just Played ---
-  const moveColor = isSlip && isUser ? '#ff7b72' : '#f7cd70';
+  // --- 2. Trajectory Arc of the Move Just Played (Electric Cyan with Dark Obsidian Casing — Vivid on ALL Squares!) ---
+  const moveCore = isSlip && isUser ? '#ff4d6d' : '#00e5ff';
+  const moveCasing = isSlip && isUser ? 'rgba(28, 4, 10, 0.92)' : 'rgba(6, 18, 30, 0.92)';
   const curvature = entry.piece === 'n' ? 0.3 : 0.13;
   const playedCurve = buildTrimmedCurve(entry.from, entry.to, flipped, { curvature });
-  layers.push(`<g filter="${isSlip && isUser ? 'url(#teleGlowRed)' : 'url(#teleGlowGold)'}" class="tele-fade-settle">
-    <circle cx="${playedCurve.p1.x}" cy="${playedCurve.p1.y}" r="10" fill="none" stroke="${moveColor}" stroke-width="2.2" opacity="0.6" />
-    <path d="${playedCurve.d}" fill="none" stroke="${moveColor}" stroke-width="4.5" stroke-linecap="round"
+  layers.push(`<g filter="${isSlip && isUser ? 'url(#teleGlowRed)' : 'url(#teleGlowCyan)'}">
+    <circle cx="${playedCurve.p1.x}" cy="${playedCurve.p1.y}" r="11" fill="rgba(6, 18, 30, 0.75)" stroke="${moveCore}" stroke-width="3" />
+    <path d="${playedCurve.d}" fill="none" stroke="${moveCasing}" stroke-width="9.6" stroke-linecap="round"
           stroke-dasharray="${playedCurve.approxLen}" stroke-dashoffset="${playedCurve.approxLen}"
           class="tele-draw-line" />
-    ${renderChevronHead(playedCurve.ex, playedCurve.ey, playedCurve.angleDeg, moveColor, 'tele-head-appear')}
+    <path d="${playedCurve.d}" fill="none" stroke="${moveCore}" stroke-width="5.2" stroke-linecap="round"
+          stroke-dasharray="${playedCurve.approxLen}" stroke-dashoffset="${playedCurve.approxLen}"
+          class="tele-draw-line" />
+    ${renderChevronHead(playedCurve.ex, playedCurve.ey, playedCurve.angleDeg, moveCore, moveCasing, 'tele-head-appear')}
   </g>`);
 
-  // --- 3. Active Threat Rays OR Blunder Refutation Ray ---
+  // --- 3. Active Threat Rays OR Blunder Refutation Ray (Vivid Hot Crimson #ff2a55 with Dark Casing!) ---
   if (isUser && isSlip && entry.pvAfterPlayed?.length >= 1) {
-    // Show WHY this move hurt: animate the opponent's punishing refutation ray in pulsing crimson!
     const refUci = entry.pvAfterPlayed[0];
     if (refUci && refUci.length >= 4) {
       const rFrom = refUci.slice(0, 2);
       const rTo = refUci.slice(2, 4);
       const refCurve = buildTrimmedCurve(rFrom, rTo, flipped, { curvature: -0.18 });
       layers.push(`<g filter="url(#teleGlowRed)">
-        <path d="${refCurve.d}" fill="none" stroke="#ff5a5f" stroke-width="3.8" stroke-linecap="round"
-              stroke-dasharray="11 9" class="tele-flow-dash" />
-        ${renderChevronHead(refCurve.ex, refCurve.ey, refCurve.angleDeg, '#ff5a5f')}
-        ${renderPerimeterRing(rTo, flipped, '#ff5a5f', 'danger')}
+        <path d="${refCurve.d}" fill="none" stroke="rgba(26, 4, 10, 0.92)" stroke-width="9.2" stroke-linecap="round"
+              stroke-dasharray="13 10" class="tele-flow-dash" />
+        <path d="${refCurve.d}" fill="none" stroke="#ff2a55" stroke-width="5" stroke-linecap="round"
+              stroke-dasharray="13 10" class="tele-flow-dash" />
+        ${renderChevronHead(refCurve.ex, refCurve.ey, refCurve.angleDeg, '#ff2a55', 'rgba(26, 4, 10, 0.92)')}
+        ${renderPerimeterRing(rTo, flipped, '#ff2a55', 'danger')}
       </g>`);
       const tagLabel = entry.coach?.tags?.includes('hung-piece')
         ? 'HANGING!'
@@ -287,54 +296,63 @@ export function buildTelestratorSvg(entry, { flipped = false, userColor = 'w', p
         : entry.coach?.tags?.includes('ignored-threat')
         ? 'EXPOSED!'
         : 'PUNISHES';
-      layers.push(renderCalloutBadge(rTo, flipped, tagLabel, 'red'));
+      badges.push(renderCalloutBadge(rTo, flipped, tagLabel, 'red'));
     }
   } else {
-    // Show active threats / checks / pins created by this move!
     const threats = findThreatRays(entry);
     for (const t of threats) {
       const tCurve = buildTrimmedCurve(t.from, t.to, flipped, { curvature: 0.16 });
-      const rayColor = !isUser ? '#ff5a5f' : '#f59e0b';
+      const rayCore = !isUser ? '#ff2a55' : '#ff9f1c';
+      const rayCasing = !isUser ? 'rgba(26, 4, 10, 0.92)' : 'rgba(28, 14, 2, 0.92)';
       layers.push(`<g filter="url(#teleGlowRed)">
-        <path d="${tCurve.d}" fill="none" stroke="${rayColor}" stroke-width="3.4" stroke-linecap="round"
-              stroke-dasharray="10 8" class="tele-flow-dash" />
-        ${renderChevronHead(tCurve.ex, tCurve.ey, tCurve.angleDeg, rayColor)}
-        ${renderPerimeterRing(t.to, flipped, rayColor, 'danger')}
+        <path d="${tCurve.d}" fill="none" stroke="${rayCasing}" stroke-width="8.8" stroke-linecap="round"
+              stroke-dasharray="13 10" class="tele-flow-dash" />
+        <path d="${tCurve.d}" fill="none" stroke="${rayCore}" stroke-width="4.8" stroke-linecap="round"
+              stroke-dasharray="13 10" class="tele-flow-dash" />
+        ${renderChevronHead(tCurve.ex, tCurve.ey, tCurve.angleDeg, rayCore, rayCasing)}
+        ${renderPerimeterRing(t.to, flipped, rayCore, 'danger')}
       </g>`);
-      layers.push(renderCalloutBadge(t.to, flipped, t.label, !isUser ? 'red' : 'gold'));
+      badges.push(renderCalloutBadge(t.to, flipped, t.label, 'red'));
     }
   }
 
-  // --- 4. Beat 2: Captain Calico's Recommended Compass Course (Sequenced after Beat 1!) ---
+  // --- 4. Beat 2: Captain Calico's Recommended Course (Electric Neon Emerald #00ff88 with Dark Casing!) ---
   if (phase === 'beat2') {
     if (isUser && (isSlip || (entry.classification === 'good' && entry.winDrop >= 5)) && entry.bestUci?.length >= 4) {
       const bFrom = entry.bestUci.slice(0, 2);
       const bTo = entry.bestUci.slice(2, 4);
       const bestCurve = buildTrimmedCurve(bFrom, bTo, flipped, { curvature: -0.22 });
+      const greenCasing = 'rgba(3, 24, 14, 0.94)';
       layers.push(`<g filter="url(#teleGlowGreen)" class="tele-beat2-enter">
-        ${renderPerimeterRing(bFrom, flipped, '#34d399', 'pulse')}
-        <path d="${bestCurve.d}" fill="none" stroke="#34d399" stroke-width="4.6" stroke-linecap="round"
+        ${renderPerimeterRing(bFrom, flipped, '#00ff88', 'pulse')}
+        <path d="${bestCurve.d}" fill="none" stroke="${greenCasing}" stroke-width="10" stroke-linecap="round"
               stroke-dasharray="${bestCurve.approxLen}" stroke-dashoffset="${bestCurve.approxLen}"
               class="tele-draw-line" />
-        ${renderChevronHead(bestCurve.ex, bestCurve.ey, bestCurve.angleDeg, '#34d399', 'tele-head-appear')}
-        ${renderPerimeterRing(bTo, flipped, '#34d399', 'target')}
-        ${renderCalloutBadge(bTo, flipped, `BETTER: ${entry.bestSan}`, 'green')}
+        <path d="${bestCurve.d}" fill="none" stroke="#00ff88" stroke-width="5.6" stroke-linecap="round"
+              stroke-dasharray="${bestCurve.approxLen}" stroke-dashoffset="${bestCurve.approxLen}"
+              class="tele-draw-line" />
+        ${renderChevronHead(bestCurve.ex, bestCurve.ey, bestCurve.angleDeg, '#00ff88', greenCasing, 'tele-head-appear')}
+        ${renderPerimeterRing(bTo, flipped, '#00ff88', 'target')}
       </g>`);
+      badges.push(renderCalloutBadge(bTo, flipped, `BETTER: ${entry.bestSan}`, 'green'));
     } else if (!isUser && (entry.classification === 'blunder' || entry.classification === 'mistake') && entry.pvAfterPlayed?.length >= 1) {
-      // Opponent slipped — highlight YOUR golden opportunity move in Beat 2!
       const punishUci = entry.pvAfterPlayed[0];
       if (punishUci && punishUci.length >= 4) {
         const pFrom = punishUci.slice(0, 2);
         const pTo = punishUci.slice(2, 4);
         const pCurve = buildTrimmedCurve(pFrom, pTo, flipped, { curvature: 0.2 });
+        const greenCasing = 'rgba(3, 24, 14, 0.94)';
         layers.push(`<g filter="url(#teleGlowGreen)" class="tele-beat2-enter">
-          <path d="${pCurve.d}" fill="none" stroke="#34d399" stroke-width="4.4" stroke-linecap="round"
+          <path d="${pCurve.d}" fill="none" stroke="${greenCasing}" stroke-width="10" stroke-linecap="round"
                 stroke-dasharray="${pCurve.approxLen}" stroke-dashoffset="${pCurve.approxLen}"
                 class="tele-draw-line" />
-          ${renderChevronHead(pCurve.ex, pCurve.ey, pCurve.angleDeg, '#34d399', 'tele-head-appear')}
-          ${renderPerimeterRing(pTo, flipped, '#34d399', 'target')}
-          ${renderCalloutBadge(pTo, flipped, 'OPPORTUNITY', 'green')}
+          <path d="${pCurve.d}" fill="none" stroke="#00ff88" stroke-width="5.6" stroke-linecap="round"
+                stroke-dasharray="${pCurve.approxLen}" stroke-dashoffset="${pCurve.approxLen}"
+                class="tele-draw-line" />
+          ${renderChevronHead(pCurve.ex, pCurve.ey, pCurve.angleDeg, '#00ff88', greenCasing, 'tele-head-appear')}
+          ${renderPerimeterRing(pTo, flipped, '#00ff88', 'target')}
         </g>`);
+        badges.push(renderCalloutBadge(pTo, flipped, 'OPPORTUNITY', 'green'));
       }
     }
   }
@@ -343,9 +361,9 @@ export function buildTelestratorSvg(entry, { flipped = false, userColor = 'w', p
   if (entry.san.includes('#')) {
     const c = sqCenter(entry.to, flipped);
     layers.push(`<g transform="translate(${c.x}, ${c.y})">
-      <circle r="46" fill="none" stroke="#f7cd70" stroke-width="3" class="tele-burst-ring" />
+      <circle r="46" fill="none" stroke="#00e5ff" stroke-width="4" class="tele-burst-ring" />
     </g>`);
   }
 
-  return defs + layers.join('\n');
+  return defs + layers.join('\n') + '\n' + badges.join('\n');
 }

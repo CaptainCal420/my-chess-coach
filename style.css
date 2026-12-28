@@ -590,7 +590,7 @@ body {
 
 @keyframes teleDashFlow {
   from {
-    stroke-dashoffset: 38;
+    stroke-dashoffset: 46;
   }
   to {
     stroke-dashoffset: 0;
