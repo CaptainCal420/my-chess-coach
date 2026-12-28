@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>My Chess Coach — Stockfish 19 Game Review</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">♞</div>
+      <div>
+        <h1>My Chess Coach</h1>
+        <span class="brand-sub">Stockfish 19 NNUE • Free Unlimited Game Review</span>
+      </div>
+    </div>
+
+    <div class="controls-bar">
+      <label class="field">
+        <span>Chess.com User</span>
+        <input id="usernameInput" type="text" value="mattthesecond69" autocomplete="off" spellcheck="false" />
+      </label>
+
+      <label class="field field-sm">
+        <span>Depth</span>
+        <select id="depthSelect">
+          <option value="10">Fast (10)</option>
+          <option value="12" selected>Normal (12)</option>
+          <option value="15">Deep (15)</option>
+        </select>
+      </label>
+
+      <button id="reviewLatestBtn" class="btn btn-primary">Review Last Game</button>
+
+      <label class="field field-games">
+        <span>Recent Games (20)</span>
+        <select id="gameSelect" disabled>
+          <option>Loading finished games...</option>
+        </select>
+      </label>
+
+      <button id="voiceToggleBtn" class="btn btn-ghost" title="Toggle spoken coach voice" aria-pressed="false">
+        🔇 Coach Voice
+      </button>
+    </div>
+  </header>
+
+  <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite">
+    <div class="status-row">
+      <span id="statusText">Starting Stockfish 19...</span>
+      <span id="statusPct">0%</span>
+    </div>
+    <div class="progress-track">
+      <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+    </div>
+  </div>
+
+  <div id="errorBanner" class="error-banner hidden" role="alert">
+    <div id="errorMessage"></div>
+    <button id="openPasteFromErrorBtn" class="btn btn-sm btn-ghost">Paste PGN / JSON Backup</button>
+  </div>
+
+  <main class="workspace">
+    <!-- Left: Board + Eval Bar + Transport + Eval Graph -->
+    <section class="board-column">
+      <div class="player-strip" id="topPlayerStrip">
+        <div class="player-id">
+          <span class="color-dot dot-black" id="topDot"></span>
+          <span class="player-name" id="topPlayerName">Opponent</span>
+          <span class="player-rating" id="topPlayerRating"></span>
+        </div>
+        <div class="player-clock" id="topPlayerClock">—</div>
+      </div>
+
+      <div class="board-stage">
+        <div class="eval-bar" aria-label="Position evaluation">
+          <div class="eval-fill-white" id="evalFillWhite" style="height: 50%"></div>
+          <span class="eval-score-label" id="evalScoreLabel">0.0</span>
+        </div>
+
+        <div class="board-wrap" id="boardWrap">
+          <div class="chessboard" id="chessboard" role="grid" aria-label="Chessboard"></div>
+          <svg class="arrow-layer" id="arrowLayer" viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true"></svg>
+        </div>
+      </div>
+
+      <div class="player-strip" id="bottomPlayerStrip">
+        <div class="player-id">
+          <span class="color-dot dot-white" id="bottomDot"></span>
+          <span class="player-name" id="bottomPlayerName">mattthesecond69</span>
+          <span class="player-rating" id="bottomPlayerRating"></span>
+        </div>
+        <div class="player-clock" id="bottomPlayerClock">—</div>
+      </div>
+
+      <div class="transport-bar">
+        <button id="btnFirst" class="btn btn-icon" title="Start of game (Home)">⏮</button>
+        <button id="btnPrev" class="btn btn-icon" title="Previous move (Left Arrow)">◀</button>
+        <button id="btnNext" class="btn btn-icon" title="Next move (Right Arrow)">▶</button>
+        <button id="btnLast" class="btn btn-icon" title="End of game (End)">⏭</button>
+        <button id="btnFlip" class="btn btn-ghost btn-sm" title="Flip board (F)">⇅ Flip</button>
+        <span id="moveCounterLabel" class="move-counter">Move 0 / 0</span>
+        <a id="chessComLink" class="btn btn-ghost btn-sm hidden" target="_blank" rel="noopener">Open on Chess.com ↗</a>
+      </div>
+
+      <div class="graph-card">
+        <div class="graph-header">
+          <span>Win Probability Graph</span>
+          <span class="graph-hint">Click any point to jump to that move</span>
+        </div>
+        <canvas id="evalGraph" width="600" height="110"></canvas>
+      </div>
+    </section>
+
+    <!-- Right: Summary + Coached Walkthrough / Move List / Practice / Coaching Plan -->
+    <section class="panel-column">
+      <div class="summary-card" id="summaryCard">
+        <div class="summary-top">
+          <div>
+            <span id="resultPill" class="result-pill">Loading...</span>
+            <h2 id="gameTitle">Fetching latest finished game...</h2>
+            <p id="gameMeta" class="muted">Finished games only — Chess.com public archive</p>
+          </div>
+        </div>
+        <div class="accuracy-grid">
+          <div class="acc-box">
+            <span class="acc-label" id="whiteAccLabel">White Accuracy</span>
+            <span class="acc-value" id="whiteAccVal">—</span>
+            <span class="acc-counts" id="whiteCounts"></span>
+          </div>
+          <div class="acc-box">
+            <span class="acc-label" id="blackAccLabel">Black Accuracy</span>
+            <span class="acc-value" id="blackAccVal">—</span>
+            <span class="acc-counts" id="blackCounts"></span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="walkthrough" role="tab" aria-selected="true">Coach Walkthrough</button>
+        <button class="tab" data-tab="moves" role="tab" aria-selected="false">Move List</button>
+        <button class="tab" data-tab="practice" role="tab" aria-selected="false">Practice Drills</button>
+        <button class="tab" data-tab="plan" role="tab" aria-selected="false">Plan &amp; Patterns</button>
+      </nav>
+
+      <!-- Tab 1: Coached Walkthrough -->
+      <div class="tab-pane active" id="tab-walkthrough" role="tabpanel">
+        <div class="coach-card" id="walkthroughCard">
+          <div class="coach-header">
+            <div class="coach-avatar">🎓</div>
+            <div>
+              <div class="coach-step-label" id="wtStepLabel">Key Moment</div>
+              <h3 id="wtHeadline">Ready to review your game</h3>
+            </div>
+          </div>
+
+          <p id="wtPrompt" class="coach-body">
+            Your latest finished Chess.com game will load automatically and Stockfish 19 will pinpoint the moments that decided the match.
+          </p>
+
+          <div id="wtFeedback" class="feedback-box hidden"></div>
+
+          <div class="coach-actions" id="wtActions">
+            <button id="wtHintBtn" class="btn btn-ghost btn-sm" disabled>💡 Hint</button>
+            <button id="wtRevealBtn" class="btn btn-ghost btn-sm" disabled>Show Best Move</button>
+            <button id="wtPlayLineBtn" class="btn btn-ghost btn-sm hidden">▶ Play Better Line</button>
+            <button id="wtReturnLineBtn" class="btn btn-ghost btn-sm hidden">↩ Return to Moment</button>
+            <button id="wtPrevMomentBtn" class="btn btn-ghost btn-sm" disabled>← Prev</button>
+            <button id="wtNextMomentBtn" class="btn btn-primary btn-sm" disabled>Next Moment →</button>
+          </div>
+
+          <div id="wtLineBar" class="line-bar hidden"></div>
+        </div>
+
+        <div class="note-card" id="currentMoveNoteCard">
+          <div class="note-header">
+            <span id="moveBadge" class="class-badge badge-best">Start</span>
+            <strong id="moveNoteTitle">Starting Position</strong>
+            <span id="moveTimeTag" class="time-tag"></span>
+          </div>
+          <p id="moveNoteBody" class="muted">Use the arrow keys or click any move to inspect Stockfish's evaluation and coaching note.</p>
+        </div>
+      </div>
+
+      <!-- Tab 2: Move List -->
+      <div class="tab-pane" id="tab-moves" role="tabpanel">
+        <div class="movelist-wrap" id="moveListWrap">
+          <p class="muted pad">Waiting for game analysis...</p>
+        </div>
+      </div>
+
+      <!-- Tab 3: Practice Drills -->
+      <div class="tab-pane" id="tab-practice" role="tabpanel">
+        <div class="coach-card">
+          <div class="practice-top">
+            <div>
+              <div class="coach-step-label" id="drillCounter">Drill 0 / 0</div>
+              <h3 id="drillTitle">Replay Your Turning Points</h3>
+            </div>
+            <div class="drill-score" id="drillScore">Solved: 0</div>
+          </div>
+          <p id="drillPrompt" class="coach-body">Once your game finishes analyzing, practice the biggest turning points directly on the board.</p>
+          <div id="drillFeedback" class="feedback-box hidden"></div>
+          <div class="coach-actions">
+            <button id="drillHintBtn" class="btn btn-ghost btn-sm" disabled>💡 Hint</button>
+            <button id="drillSolutionBtn" class="btn btn-ghost btn-sm" disabled>Show Solution</button>
+            <button id="drillRetryBtn" class="btn btn-ghost btn-sm hidden">↻ Try Again</button>
+            <button id="drillNextBtn" class="btn btn-primary btn-sm" disabled>Next Drill →</button>
+          </div>
+          <div class="drill-pills" id="drillPills"></div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Coaching Plan & Patterns -->
+      <div class="tab-pane" id="tab-plan" role="tabpanel">
+        <div class="plan-section">
+          <h3>Your 3 Habits From This Game</h3>
+          <div id="habitsList" class="habits-list"></div>
+        </div>
+
+        <div class="plan-section">
+          <h3>What You Did Well &amp; Clock Usage</h3>
+          <div id="strengthsList" class="strengths-list"></div>
+        </div>
+
+        <div class="plan-section">
+          <h3>Recurring Patterns Across Reviewed Games</h3>
+          <div id="patternsSummary" class="patterns-summary"></div>
+        </div>
+      </div>
+
+      <!-- Optional Backup Drawer -->
+      <details class="backup-drawer" id="backupDrawer">
+        <summary>Backup: Paste a PGN or Chess.com JSON manually</summary>
+        <div class="backup-body">
+          <p class="muted">
+            Only needed if a VPN or firewall blocks <code>api.chess.com</code>. Paste any PGN or your
+            <a id="manualArchiveLink" href="https://api.chess.com/pub/player/mattthesecond69/games/archives" target="_blank" rel="noopener">Chess.com archive JSON</a>.
+          </p>
+          <textarea id="pasteInput" rows="4" placeholder="Paste PGN or Chess.com JSON here..."></textarea>
+          <button id="reviewPastedBtn" class="btn btn-primary btn-sm">Review Pasted Game</button>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
