@@ -33,6 +33,9 @@ const state = {
   wtResolved: false,
   wtLineSteps: [],
   wtLineIndex: -1, // -1 = not viewing PV line
+  freeBrowse: false, // true whenever user scrubs/steps through full game moves
+  playTimer: null,
+  currentGameIndex: 0,
 
   drillIndex: 0,
   drillSolved: new Set(),
@@ -50,6 +53,9 @@ const el = {
   usernameInput: document.getElementById('usernameInput'),
   depthSelect: document.getElementById('depthSelect'),
   reviewLatestBtn: document.getElementById('reviewLatestBtn'),
+  gamesCountLabel: document.getElementById('gamesCountLabel'),
+  prevGameBtn: document.getElementById('prevGameBtn'),
+  nextGameBtn: document.getElementById('nextGameBtn'),
   gameSelect: document.getElementById('gameSelect'),
   voiceToggleBtn: document.getElementById('voiceToggleBtn'),
   statusBanner: document.getElementById('statusBanner'),
@@ -72,12 +78,15 @@ const el = {
   evalFillWhite: document.getElementById('evalFillWhite'),
   evalScoreLabel: document.getElementById('evalScoreLabel'),
   chessboard: document.getElementById('chessboard'),
+  boardWrap: document.getElementById('boardWrap'),
   arrowLayer: document.getElementById('arrowLayer'),
   btnFirst: document.getElementById('btnFirst'),
   btnPrev: document.getElementById('btnPrev'),
+  btnPlay: document.getElementById('btnPlay'),
   btnNext: document.getElementById('btnNext'),
   btnLast: document.getElementById('btnLast'),
   btnFlip: document.getElementById('btnFlip'),
+  moveSlider: document.getElementById('moveSlider'),
   moveCounterLabel: document.getElementById('moveCounterLabel'),
   chessComLink: document.getElementById('chessComLink'),
   evalGraph: document.getElementById('evalGraph'),
@@ -124,6 +133,9 @@ const el = {
   habitsList: document.getElementById('habitsList'),
   strengthsList: document.getElementById('strengthsList'),
   patternsSummary: document.getElementById('patternsSummary'),
+  gamesSearchInput: document.getElementById('gamesSearchInput'),
+  gamesFilterCount: document.getElementById('gamesFilterCount'),
+  allGamesList: document.getElementById('allGamesList'),
 
   backupDrawer: document.getElementById('backupDrawer'),
   manualArchiveLink: document.getElementById('manualArchiveLink'),
@@ -173,6 +185,7 @@ function getDisplayFen() {
 
 function isInteractiveMode() {
   if (!state.analysis) return false;
+  if (state.freeBrowse) return false;
   if (state.wtLineIndex >= 0) return false;
   if (state.activeTab === 'walkthrough' && !state.wtResolved && state.analysis.walkthroughMoments.length > 0) {
     return true;
@@ -181,6 +194,33 @@ function isInteractiveMode() {
     return true;
   }
   return false;
+}
+
+function stopAutoPlay() {
+  if (state.playTimer) {
+    clearInterval(state.playTimer);
+    state.playTimer = null;
+    if (el.btnPlay) el.btnPlay.textContent = '▶';
+  }
+}
+
+function toggleAutoPlay() {
+  if (!state.analysis) return;
+  if (state.playTimer) {
+    stopAutoPlay();
+    return;
+  }
+  if (state.ply >= state.analysis.moves.length) {
+    jumpToPly(0);
+  }
+  el.btnPlay.textContent = '⏸';
+  state.playTimer = setInterval(() => {
+    if (!state.analysis || state.ply >= state.analysis.moves.length) {
+      stopAutoPlay();
+      return;
+    }
+    jumpToPly(state.ply + 1, { keepPlaying: true });
+  }, 650);
 }
 
 function renderBoard() {
@@ -527,9 +567,12 @@ function renderMoveCell(m) {
   </td>`;
 }
 
-function jumpToPly(ply) {
+function jumpToPly(ply, { keepPlaying = false } = {}) {
   if (!state.analysis) return;
+  if (!keepPlaying) stopAutoPlay();
+  state.freeBrowse = true;
   state.ply = Math.max(0, Math.min(state.analysis.moves.length, ply));
+  if (el.moveSlider) el.moveSlider.value = String(state.ply);
   state.customBoardFen = null;
   state.customArrows = [];
   state.selectedSquare = null;
@@ -546,7 +589,11 @@ function jumpToPly(ply) {
 
 function highlightActiveMoveRow() {
   el.moveListWrap.querySelectorAll('.move-cell').forEach((cell) => {
-    cell.classList.toggle('active', Number(cell.dataset.ply) === state.ply);
+    const isAct = Number(cell.dataset.ply) === state.ply;
+    cell.classList.toggle('active', isAct);
+    if (isAct && state.activeTab === 'moves') {
+      cell.scrollIntoView({ block: 'nearest' });
+    }
   });
 }
 
@@ -563,6 +610,8 @@ function loadWalkthroughMoment(idx) {
 
   state.wtIndex = Math.max(0, Math.min(moments.length - 1, idx));
   const m = moments[state.wtIndex];
+  stopAutoPlay();
+  state.freeBrowse = false;
   state.wtResolved = false;
   state.wtLineIndex = -1;
   state.wtLineSteps = [];
@@ -573,6 +622,7 @@ function loadWalkthroughMoment(idx) {
 
   // Position right BEFORE the user's move
   state.ply = m.ply - 1;
+  if (el.moveSlider) el.moveSlider.value = String(state.ply);
 
   el.wtStepLabel.textContent = `Turning Point ${state.wtIndex + 1} of ${moments.length} • Move ${m.moveNumber}`;
   el.wtHeadline.textContent = `What would you play instead of ${m.moveNumber}${m.color === 'w' ? '.' : '...'}${m.san}?`;
@@ -664,12 +714,15 @@ function loadDrill(idx) {
   if (!moments.length) return;
   state.drillIndex = Math.max(0, Math.min(moments.length - 1, idx));
   const m = moments[state.drillIndex];
+  stopAutoPlay();
+  state.freeBrowse = false;
   state.drillResolved = false;
   state.customBoardFen = null;
   state.customArrows = [];
   state.selectedSquare = null;
   state.hintSquare = null;
   state.ply = m.ply - 1;
+  if (el.moveSlider) el.moveSlider.value = String(state.ply);
 
   el.drillCounter.textContent = `Practice Drill ${state.drillIndex + 1} of ${moments.length}`;
   el.drillTitle.textContent = `Move ${m.moveNumber} — Find the stronger move`;
@@ -851,11 +904,13 @@ async function loadGamesForUsername(username, autoAnalyzeFirst = true) {
   el.reviewLatestBtn.disabled = true;
 
   try {
-    const games = await fetchChessComGames(clean, 20);
+    const games = await fetchChessComGames(clean, 500);
     state.games = games;
+    state.currentGameIndex = 0;
     populateGameSelect(games);
+    renderAllGamesList();
     if (autoAnalyzeFirst && games.length > 0) {
-      await runAnalysis(games[0]);
+      await runAnalysis(games[0], 0);
     } else {
       hideStatus();
     }
@@ -867,21 +922,79 @@ async function loadGamesForUsername(username, autoAnalyzeFirst = true) {
   }
 }
 
+function updateGameNavButtons() {
+  const n = state.games.length;
+  el.prevGameBtn.disabled = n === 0 || state.currentGameIndex <= 0;
+  el.nextGameBtn.disabled = n === 0 || state.currentGameIndex >= n - 1;
+  el.gameSelect.value = String(state.currentGameIndex);
+}
+
 function populateGameSelect(games) {
+  el.gamesCountLabel.textContent = `All Games (${games.length})`;
   el.gameSelect.innerHTML = '';
   games.forEach((g, idx) => {
     const opt = document.createElement('option');
     opt.value = String(idx);
     const badge = g.outcome === 'win' ? 'W' : g.outcome === 'loss' ? 'L' : 'D';
     const dt = new Date(g.endTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    opt.textContent = `[${badge}] vs ${g.opponent} (${g.opponentRating || '?'}) • ${dt}`;
+    const reason = g.endReason === 'checkmated' ? ' • Mate' : '';
+    opt.textContent = `#${idx + 1} [${badge}] vs ${g.opponent} (${g.moveCount}m${reason}) • ${dt}`;
     el.gameSelect.appendChild(opt);
   });
   el.gameSelect.disabled = games.length === 0;
+  updateGameNavButtons();
 }
 
-async function runAnalysis(game) {
+function renderAllGamesList() {
+  const query = (el.gamesSearchInput?.value || '').trim().toLowerCase();
+  const filtered = state.games
+    .map((g, idx) => ({ g, idx }))
+    .filter(({ g }) => !query || g.opponent.toLowerCase().includes(query) || (g.endReason || '').toLowerCase().includes(query));
+
+  if (el.gamesFilterCount) {
+    el.gamesFilterCount.textContent = `${filtered.length} / ${state.games.length} games`;
+  }
+
+  if (!filtered.length) {
+    el.allGamesList.innerHTML = `<p class="muted pad">No matching games found.</p>`;
+    return;
+  }
+
+  el.allGamesList.innerHTML = filtered.map(({ g, idx }) => {
+    const dt = new Date(g.endTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const pillText = g.outcome === 'win' ? 'WIN' : g.outcome === 'loss' ? 'LOSS' : 'DRAW';
+    const reasonText = g.endReason ? g.endReason.replace(/_/g, ' ') : '';
+    const active = idx === state.currentGameIndex ? ' active' : '';
+    return `<button class="game-row-btn${active}" data-game-idx="${idx}">
+      <div class="game-row-left">
+        <span class="result-pill ${g.outcome}">${pillText}</span>
+        <div>
+          <div class="game-row-title">#${idx + 1} vs ${g.opponent} ${g.opponentRating ? `(${g.opponentRating})` : ''}</div>
+          <div class="game-row-sub">${g.userColor === 'w' ? 'White' : 'Black'} • ${g.moveCount} moves • ${reasonText} • ${dt}</div>
+        </div>
+      </div>
+      <span class="btn btn-ghost btn-sm">Review →</span>
+    </button>`;
+  }).join('');
+
+  el.allGamesList.querySelectorAll('.game-row-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.gameIdx);
+      if (state.games[idx]) {
+        runAnalysis(state.games[idx], idx);
+      }
+    });
+  });
+}
+
+async function runAnalysis(game, gameIndex = null) {
   if (!game) return;
+  stopAutoPlay();
+  if (gameIndex !== null) {
+    state.currentGameIndex = gameIndex;
+  }
+  updateGameNavButtons();
+  renderAllGamesList();
   if (state.abortController) {
     state.abortController.abort();
   }
@@ -909,6 +1022,10 @@ async function runAnalysis(game) {
     });
 
     state.analysis = summary;
+    if (el.moveSlider) {
+      el.moveSlider.max = String(summary.moves.length);
+      el.moveSlider.value = '0';
+    }
     hideStatus();
     renderSummary();
     renderMoveList();
@@ -917,6 +1034,8 @@ async function runAnalysis(game) {
 
     if (state.activeTab === 'practice') {
       loadDrill(0);
+    } else if (state.activeTab === 'moves') {
+      jumpToPly(summary.moves.length);
     } else {
       loadWalkthroughMoment(0);
     }
@@ -941,11 +1060,25 @@ function bindEvents() {
 
   el.gameSelect.addEventListener('change', () => {
     const idx = Number(el.gameSelect.value);
-    if (state.games[idx]) runAnalysis(state.games[idx]);
+    if (state.games[idx]) runAnalysis(state.games[idx], idx);
   });
 
+  el.prevGameBtn.addEventListener('click', () => {
+    if (state.currentGameIndex > 0) {
+      runAnalysis(state.games[state.currentGameIndex - 1], state.currentGameIndex - 1);
+    }
+  });
+
+  el.nextGameBtn.addEventListener('click', () => {
+    if (state.currentGameIndex < state.games.length - 1) {
+      runAnalysis(state.games[state.currentGameIndex + 1], state.currentGameIndex + 1);
+    }
+  });
+
+  el.gamesSearchInput.addEventListener('input', renderAllGamesList);
+
   el.depthSelect.addEventListener('change', () => {
-    if (state.currentGame) runAnalysis(state.currentGame);
+    if (state.currentGame) runAnalysis(state.currentGame, state.currentGameIndex);
   });
 
   el.voiceToggleBtn.addEventListener('click', () => {
@@ -975,9 +1108,10 @@ function bindEvents() {
     }
   });
 
-  // Transport
+  // Transport + Slider + Mouse-Wheel Scrolling
   el.btnFirst.addEventListener('click', () => jumpToPly(0));
   el.btnPrev.addEventListener('click', () => jumpToPly(state.ply - 1));
+  el.btnPlay.addEventListener('click', toggleAutoPlay);
   el.btnNext.addEventListener('click', () => jumpToPly(state.ply + 1));
   el.btnLast.addEventListener('click', () => state.analysis && jumpToPly(state.analysis.moves.length));
   el.btnFlip.addEventListener('click', () => {
@@ -985,11 +1119,26 @@ function bindEvents() {
     renderBoard();
   });
 
+  el.moveSlider.addEventListener('input', () => {
+    jumpToPly(Number(el.moveSlider.value));
+  });
+
+  el.boardWrap.addEventListener('wheel', (e) => {
+    if (!state.analysis) return;
+    e.preventDefault();
+    if (e.deltaY > 0) jumpToPly(state.ply + 1);
+    else if (e.deltaY < 0) jumpToPly(state.ply - 1);
+  }, { passive: false });
+
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
     if (e.key === 'ArrowLeft') jumpToPly(state.ply - 1);
     else if (e.key === 'ArrowRight') jumpToPly(state.ply + 1);
+    else if (e.key === ' ') {
+      e.preventDefault();
+      toggleAutoPlay();
+    }
     else if (e.key === 'Home') jumpToPly(0);
     else if (e.key === 'End' && state.analysis) jumpToPly(state.analysis.moves.length);
     else if (e.key.toLowerCase() === 'f') {

@@ -34,12 +34,16 @@
 
       <button id="reviewLatestBtn" class="btn btn-primary">Review Last Game</button>
 
-      <label class="field field-games">
-        <span>Recent Games (20)</span>
-        <select id="gameSelect" disabled>
-          <option>Loading finished games...</option>
-        </select>
-      </label>
+      <div class="field field-games">
+        <span id="gamesCountLabel">All Games</span>
+        <div class="game-nav-row">
+          <button id="prevGameBtn" class="btn btn-icon" title="Newer game" disabled>◀</button>
+          <select id="gameSelect" disabled>
+            <option>Loading finished games...</option>
+          </select>
+          <button id="nextGameBtn" class="btn btn-icon" title="Older game" disabled>▶</button>
+        </div>
+      </div>
 
       <button id="voiceToggleBtn" class="btn btn-ghost" title="Toggle spoken coach voice" aria-pressed="false">
         🔇 Coach Voice
@@ -97,12 +101,17 @@
 
       <div class="transport-bar">
         <button id="btnFirst" class="btn btn-icon" title="Start of game (Home)">⏮</button>
-        <button id="btnPrev" class="btn btn-icon" title="Previous move (Left Arrow)">◀</button>
-        <button id="btnNext" class="btn btn-icon" title="Next move (Right Arrow)">▶</button>
+        <button id="btnPrev" class="btn btn-icon" title="Previous move (Left Arrow / Scroll Up)">◀</button>
+        <button id="btnPlay" class="btn btn-icon" title="Auto-play game (Space)">▶</button>
+        <button id="btnNext" class="btn btn-icon" title="Next move (Right Arrow / Scroll Down)">⏩</button>
         <button id="btnLast" class="btn btn-icon" title="End of game (End)">⏭</button>
         <button id="btnFlip" class="btn btn-ghost btn-sm" title="Flip board (F)">⇅ Flip</button>
         <span id="moveCounterLabel" class="move-counter">Move 0 / 0</span>
         <a id="chessComLink" class="btn btn-ghost btn-sm hidden" target="_blank" rel="noopener">Open on Chess.com ↗</a>
+      </div>
+
+      <div class="scrubber-row">
+        <input id="moveSlider" type="range" min="0" max="0" value="0" aria-label="Scroll through all moves in game" />
       </div>
 
       <div class="graph-card">
@@ -139,10 +148,11 @@
       </div>
 
       <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="walkthrough" role="tab" aria-selected="true">Coach Walkthrough</button>
+        <button class="tab active" data-tab="walkthrough" role="tab" aria-selected="true">Walkthrough</button>
         <button class="tab" data-tab="moves" role="tab" aria-selected="false">Move List</button>
-        <button class="tab" data-tab="practice" role="tab" aria-selected="false">Practice Drills</button>
-        <button class="tab" data-tab="plan" role="tab" aria-selected="false">Plan &amp; Patterns</button>
+        <button class="tab" data-tab="practice" role="tab" aria-selected="false">Drills</button>
+        <button class="tab" data-tab="plan" role="tab" aria-selected="false">Plan</button>
+        <button class="tab" data-tab="games" role="tab" aria-selected="false">All Games</button>
       </nav>
 
       <!-- Tab 1: Coached Walkthrough -->
@@ -167,8 +177,8 @@
             <button id="wtRevealBtn" class="btn btn-ghost btn-sm" disabled>Show Best Move</button>
             <button id="wtPlayLineBtn" class="btn btn-ghost btn-sm hidden">▶ Play Better Line</button>
             <button id="wtReturnLineBtn" class="btn btn-ghost btn-sm hidden">↩ Return to Moment</button>
-            <button id="wtPrevMomentBtn" class="btn btn-ghost btn-sm" disabled>← Prev</button>
-            <button id="wtNextMomentBtn" class="btn btn-primary btn-sm" disabled>Next Moment →</button>
+            <button id="wtPrevMomentBtn" class="btn btn-ghost btn-sm" disabled>← Prev Turning Pt</button>
+            <button id="wtNextMomentBtn" class="btn btn-primary btn-sm" disabled>Next Turning Pt →</button>
           </div>
 
           <div id="wtLineBar" class="line-bar hidden"></div>
@@ -228,6 +238,19 @@
         <div class="plan-section">
           <h3>Recurring Patterns Across Reviewed Games</h3>
           <div id="patternsSummary" class="patterns-summary"></div>
+        </div>
+      </div>
+
+      <!-- Tab 5: All Games History -->
+      <div class="tab-pane" id="tab-games" role="tabpanel">
+        <div class="games-browser-card">
+          <div class="games-search-row">
+            <input id="gamesSearchInput" type="search" placeholder="Filter by opponent (e.g. Springtrap, VoidKing)..." />
+            <span id="gamesFilterCount" class="muted"></span>
+          </div>
+          <div id="allGamesList" class="all-games-list">
+            <p class="muted pad">Loading your full Chess.com history...</p>
+          </div>
         </div>
       </div>
 

@@ -120,8 +120,24 @@ body {
 }
 
 .field-games select {
-  min-width: 220px;
-  max-width: 300px;
+  min-width: 210px;
+  max-width: 290px;
+}
+
+.game-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.scrubber-row {
+  padding: 2px 4px;
+}
+
+.scrubber-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .btn {
@@ -597,8 +613,8 @@ body {
 /* Tabs */
 .tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
   background: var(--surface);
   padding: 5px;
   border-radius: 10px;
@@ -895,6 +911,89 @@ body {
 .habit-item p {
   margin: 0;
   font-size: 0.84rem;
+  color: var(--muted);
+}
+
+/* All Games Browser */
+.games-browser-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.games-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.games-search-row input {
+  flex: 1;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.86rem;
+}
+
+.all-games-list {
+  max-height: 440px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.game-row-btn {
+  width: 100%;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 12px;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.game-row-btn:hover {
+  border-color: #4b5f7e;
+  background: var(--surface-2);
+}
+
+.game-row-btn.active {
+  border-color: var(--accent);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.game-row-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.game-row-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-row-sub {
+  font-size: 0.76rem;
   color: var(--muted);
 }
 

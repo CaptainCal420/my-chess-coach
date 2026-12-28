@@ -70,15 +70,15 @@ export function formatSpent(sec) {
 }
 
 /**
- * Fetch up to `limit` newest FINISHED standard chess games from Chess.com public API.
+ * Fetch ALL finished standard chess games across ALL monthly archives from Chess.com public API.
  * Never touches live games (the public archive endpoint only serves completed games).
  */
-export async function fetchChessComGames(username, limit = 20) {
+export async function fetchChessComGames(username, limit = 500) {
   const cleanUser = (username || '').trim().toLowerCase();
   if (!cleanUser) throw new Error('Enter a Chess.com username first.');
 
   const archivesUrl = `https://api.chess.com/pub/player/${encodeURIComponent(cleanUser)}/games/archives`;
-  const archRes = await fetch(archivesUrl);
+  const archRes = await fetch(archivesUrl, { cache: 'no-store' });
   if (archRes.status === 404) {
     throw new Error(`Chess.com player "${username}" was not found. Double-check the spelling.`);
   }
@@ -93,9 +93,8 @@ export async function fetchChessComGames(username, limit = 20) {
   }
 
   const games = [];
-  // Read up to 3 most recent monthly archives until we collect `limit` standard games
-  for (let i = 0; i < Math.min(3, archives.length) && games.length < limit; i++) {
-    const res = await fetch(archives[i]);
+  for (let i = 0; i < archives.length && games.length < limit; i++) {
+    const res = await fetch(archives[i], { cache: 'no-store' });
     if (!res.ok) continue;
     const data = await res.json();
     const list = Array.isArray(data.games) ? data.games.slice().reverse() : [];
@@ -141,6 +140,9 @@ export function normalizeChessComGame(raw, targetUsername = '') {
   const timeClass = raw.time_class || 'game';
   const url = raw.url || '';
   const id = url || `${whiteUser}_${blackUser}_${endTime}`;
+  const fullMoveMatches = (raw.pgn || '').match(/\b\d+\.\s+[A-Za-z0-9O+#=-]+/g);
+  const moveCount = fullMoveMatches ? fullMoveMatches.length : 0;
+  const endReason = outcome === 'win' ? oppRes : (outcome === 'loss' ? myRes : myRes);
 
   return {
     id,
@@ -157,6 +159,8 @@ export function normalizeChessComGame(raw, targetUsername = '') {
     opponentRating: userColor === 'w' ? blackRating : whiteRating,
     userRating: userColor === 'w' ? whiteRating : blackRating,
     outcome,
+    endReason,
+    moveCount,
     endTime,
     timeControl,
     timeClass
