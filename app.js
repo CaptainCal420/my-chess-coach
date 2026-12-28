@@ -26,7 +26,8 @@ const state = {
   selectedSquare: null,
   hintSquare: null,
   activeTab: 'walkthrough',
-  voiceEnabled: false,
+  voiceEnabled: true,
+  activeAudio: null,
 
   // Walkthrough & Practice interactive state
   wtIndex: 0,
@@ -105,6 +106,8 @@ const el = {
   wtHeadline: document.getElementById('wtHeadline'),
   wtPrompt: document.getElementById('wtPrompt'),
   wtFeedback: document.getElementById('wtFeedback'),
+  calicoAvatar: document.getElementById('calicoAvatar'),
+  wtSpeakTipBtn: document.getElementById('wtSpeakTipBtn'),
   wtHintBtn: document.getElementById('wtHintBtn'),
   wtRevealBtn: document.getElementById('wtRevealBtn'),
   wtPlayLineBtn: document.getElementById('wtPlayLineBtn'),
@@ -116,6 +119,7 @@ const el = {
   moveBadge: document.getElementById('moveBadge'),
   moveNoteTitle: document.getElementById('moveNoteTitle'),
   moveTimeTag: document.getElementById('moveTimeTag'),
+  moveSpeakTipBtn: document.getElementById('moveSpeakTipBtn'),
   moveNoteBody: document.getElementById('moveNoteBody'),
   moveListWrap: document.getElementById('moveListWrap'),
 
@@ -143,16 +147,73 @@ const el = {
   reviewPastedBtn: document.getElementById('reviewPastedBtn')
 };
 
-function speak(text) {
-  if (!state.voiceEnabled || !('speechSynthesis' in window) || !text) return;
-  try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.02;
-    window.speechSynthesis.speak(u);
-  } catch {
-    // ignore speech errors
+const TAG_TO_CLIP = {
+  'f7-attack': 'tip_f7_attack',
+  'trapped-piece': 'tip_trapped_piece',
+  'hung-piece': 'tip_hung_piece',
+  'ignored-threat': 'tip_ignored_threat',
+  'rushed-move': 'tip_rushed_move',
+  'missed-tactic': 'tip_missed_tactic',
+  'missed-mate': 'tip_missed_mate',
+  'king-safety': 'tip_king_safety',
+  'exposed-piece': 'tip_exposed_piece',
+  'positional': 'tip_positional'
+};
+
+function stopCalicoAudio() {
+  if (state.activeAudio) {
+    try {
+      state.activeAudio.pause();
+      state.activeAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    state.activeAudio = null;
   }
+  if (el.calicoAvatar) el.calicoAvatar.classList.remove('speaking');
+}
+
+function playCalicoClip(clipKey, { force = false } = {}) {
+  if ((!state.voiceEnabled && !force) || !clipKey) return;
+  stopCalicoAudio();
+  try {
+    const audio = new Audio(`./audio/calico/${clipKey}.mp3`);
+    state.activeAudio = audio;
+    if (el.calicoAvatar) el.calicoAvatar.classList.add('speaking');
+    const clear = () => {
+      if (state.activeAudio === audio) {
+        state.activeAudio = null;
+        if (el.calicoAvatar) el.calicoAvatar.classList.remove('speaking');
+      }
+    };
+    audio.addEventListener('ended', clear);
+    audio.addEventListener('error', clear);
+    const p = audio.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(clear); // browser autoplay policy before first click — silently ignore until user interacts
+    }
+  } catch {
+    // ignore audio errors
+  }
+}
+
+function pickRandom(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+function getClipForMove(m) {
+  if (!m) return 'tip_positional';
+  if (m.san && m.san.includes('#')) return 'checkmate';
+  if (m.san === 'O-O' || m.san === 'O-O-O') return 'castle';
+  if (m.coach?.tags?.length) {
+    for (const tag of m.coach.tags) {
+      if (TAG_TO_CLIP[tag]) return TAG_TO_CLIP[tag];
+    }
+  }
+  if (m.classification === 'blunder') return 'blunder';
+  if (m.classification === 'mistake') return 'mistake';
+  if (m.classification === 'best' || m.classification === 'excellent') return 'best';
+  return 'tip_positional';
 }
 
 function showStatus(text, pct = 0) {
@@ -585,6 +646,13 @@ function jumpToPly(ply, { keepPlaying = false } = {}) {
   renderEvalGraph();
   renderCurrentMoveNote();
   highlightActiveMoveRow();
+
+  if (!keepPlaying && state.ply > 0) {
+    const curM = state.analysis.moves[state.ply - 1];
+    if (curM && curM.san && curM.san.includes('#')) {
+      playCalicoClip('checkmate');
+    }
+  }
 }
 
 function highlightActiveMoveRow() {
@@ -630,6 +698,7 @@ function loadWalkthroughMoment(idx) {
   el.wtPrompt.textContent = `In the game you played ${m.san}${clockNote}, which was a ${m.classification}. Click a piece on the board to try a better move — Stockfish 19 will grade whatever legal move you pick.`;
 
   el.wtFeedback.className = 'feedback-box hidden';
+  el.wtSpeakTipBtn.disabled = false;
   el.wtHintBtn.disabled = false;
   el.wtRevealBtn.disabled = false;
   el.wtPlayLineBtn.classList.add('hidden');
@@ -641,10 +710,10 @@ function loadWalkthroughMoment(idx) {
   renderBoard();
   renderEvalGraph();
   renderCurrentMoveNote();
-  speak(`Turning point ${state.wtIndex + 1}. On move ${m.moveNumber}, you played ${m.san}. What would you play instead?`);
+  playCalicoClip(pickRandom(['prompt_1', 'prompt_2', 'prompt_3']));
 }
 
-function revealWalkthroughMoment(customIntro = null, boxClass = 'warn') {
+function revealWalkthroughMoment(customIntro = null, boxClass = 'warn', clipOverride = null) {
   const m = state.analysis.walkthroughMoments[state.wtIndex];
   if (!m) return;
   state.wtResolved = true;
@@ -663,7 +732,7 @@ function revealWalkthroughMoment(customIntro = null, boxClass = 'warn') {
   el.wtPlayLineBtn.classList.toggle('hidden', !m.pvBest || m.pvBest.length === 0);
 
   renderBoard();
-  speak(text);
+  playCalicoClip(clipOverride || getClipForMove(m));
 }
 
 function startBetterLine() {
@@ -824,12 +893,12 @@ async function evaluateUserAttempt(chessBefore, moveObj) {
       const msg = playedUci === moment.bestUci
         ? `Spot on! ${moveObj.san} is Stockfish's #1 choice here.`
         : `Nice find! ${moveObj.san} keeps you right in the game (Stockfish also likes ${moment.bestSan}).`;
-      revealWalkthroughMoment(msg, 'good');
+      revealWalkthroughMoment(msg, 'good', pickRandom(['correct_1', 'correct_2', 'correct_3']));
     } else if (playedUci === moment.uci) {
-      revealWalkthroughMoment(`That's the exact move played in the game (${moveObj.san}).`, 'bad');
+      revealWalkthroughMoment(`That's the exact move played in the game (${moveObj.san}).`, 'bad', getClipForMove(moment));
     } else {
       const msg = `${moveObj.san} still loses ground (${Math.round(winDrop)}% win drop)${oppReplySan ? ` after ${oppReplySan}` : ''}.`;
-      revealWalkthroughMoment(msg, 'warn');
+      revealWalkthroughMoment(msg, 'warn', pickRandom(['wrong_1', 'wrong_2']));
     }
   } else {
     // Practice Drill mode
@@ -841,7 +910,7 @@ async function evaluateUserAttempt(chessBefore, moveObj) {
       feedbackEl.textContent = `Solved! ${moveObj.san} is a winning/solid choice here. ${moment.coach.body}`;
       renderDrillPills();
       renderBoard();
-      speak(`Solved! ${moveObj.san} is the right idea.`);
+      playCalicoClip(pickRandom(['correct_1', 'correct_2', 'correct_3']));
     } else {
       feedbackEl.className = 'feedback-box warn';
       feedbackEl.textContent = `Not quite — ${moveObj.san} drops ${Math.round(winDrop)}% win chance${oppReplySan ? ` (opponent plays ${oppReplySan})` : ''}. Try another move or click Hint.`;
@@ -850,6 +919,7 @@ async function evaluateUserAttempt(chessBefore, moveObj) {
       state.customBoardFen = null;
       state.customArrows = [{ from: moveObj.from, to: moveObj.to, color: '#ef4444' }];
       renderBoard();
+      playCalicoClip(pickRandom(['wrong_1', 'wrong_2']));
     }
   }
 }
@@ -861,10 +931,19 @@ function renderPlanTab() {
 
   el.habitsList.innerHTML = a.habits.map((h, i) => `
     <div class="habit-item">
-      <strong>${i + 1}. ${h.title}</strong>
+      <div class="habit-head">
+        <strong>${i + 1}. ${h.title}</strong>
+        <button class="btn btn-ghost btn-sm habit-speak-btn" data-clip="${TAG_TO_CLIP[h.tag] || 'tip_positional'}">🔊 Hear Tip</button>
+      </div>
       <p>${h.desc}</p>
     </div>
   `).join('');
+
+  el.habitsList.querySelectorAll('.habit-speak-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playCalicoClip(btn.dataset.clip, { force: true });
+    });
+  });
 
   const strengthItems = [...a.strengths];
   if (a.timeStats.endClock !== null) {
@@ -1084,10 +1163,30 @@ function bindEvents() {
   el.voiceToggleBtn.addEventListener('click', () => {
     state.voiceEnabled = !state.voiceEnabled;
     el.voiceToggleBtn.setAttribute('aria-pressed', String(state.voiceEnabled));
-    el.voiceToggleBtn.textContent = state.voiceEnabled ? '🔊 Coach Voice' : '🔇 Coach Voice';
-    if (!state.voiceEnabled && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    el.voiceToggleBtn.textContent = state.voiceEnabled ? '🔊 Calico Voice' : '🔇 Calico Muted';
+    if (!state.voiceEnabled) {
+      stopCalicoAudio();
+    } else if (state.currentGame) {
+      const introClip = state.currentGame.outcome === 'win' ? 'intro_win' : (state.currentGame.outcome === 'loss' ? 'intro_loss' : 'intro_draw');
+      playCalicoClip(introClip, { force: true });
     }
+  });
+
+  el.wtSpeakTipBtn.addEventListener('click', () => {
+    const m = state.analysis?.walkthroughMoments[state.wtIndex];
+    if (!m) return;
+    playCalicoClip(getClipForMove(m), { force: true });
+  });
+
+  el.moveSpeakTipBtn.addEventListener('click', () => {
+    if (!state.analysis) return;
+    if (state.ply === 0) {
+      const g = state.currentGame;
+      playCalicoClip(g?.outcome === 'win' ? 'intro_win' : (g?.outcome === 'loss' ? 'intro_loss' : 'intro_draw'), { force: true });
+      return;
+    }
+    const m = state.analysis.moves[state.ply - 1];
+    playCalicoClip(getClipForMove(m), { force: true });
   });
 
   el.openPasteFromErrorBtn.addEventListener('click', () => {
@@ -1188,6 +1287,7 @@ function bindEvents() {
     if (!m || !m.bestUci) return;
     state.hintSquare = m.bestUci.slice(0, 2);
     renderBoard();
+    playCalicoClip('hint');
   });
 
   el.wtRevealBtn.addEventListener('click', () => {
@@ -1214,6 +1314,7 @@ function bindEvents() {
     if (!m || !m.bestUci) return;
     state.hintSquare = m.bestUci.slice(0, 2);
     renderBoard();
+    playCalicoClip('hint');
   });
 
   el.drillSolutionBtn.addEventListener('click', () => {

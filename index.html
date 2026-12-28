@@ -45,8 +45,8 @@
         </div>
       </div>
 
-      <button id="voiceToggleBtn" class="btn btn-ghost" title="Toggle spoken coach voice" aria-pressed="false">
-        🔇 Coach Voice
+      <button id="voiceToggleBtn" class="btn btn-ghost" title="Toggle Captain Calico's voice" aria-pressed="true">
+        🔊 Calico Voice
       </button>
     </div>
   </header>
@@ -159,11 +159,12 @@
       <div class="tab-pane active" id="tab-walkthrough" role="tabpanel">
         <div class="coach-card" id="walkthroughCard">
           <div class="coach-header">
-            <div class="coach-avatar">🎓</div>
+            <img src="./assets/calico_coach.jpg" alt="Coach Captain Calico" class="calico-avatar" id="calicoAvatar" />
             <div>
-              <div class="coach-step-label" id="wtStepLabel">Key Moment</div>
+              <div class="coach-step-label" id="wtStepLabel">Coach Captain Calico</div>
               <h3 id="wtHeadline">Ready to review your game</h3>
             </div>
+            <button id="wtSpeakTipBtn" class="btn btn-ghost btn-sm speak-tip-btn" title="Hear Captain Calico's voiced tip" disabled>🔊 Voiced Tip</button>
           </div>
 
           <p id="wtPrompt" class="coach-body">
@@ -189,6 +190,7 @@
             <span id="moveBadge" class="class-badge badge-best">Start</span>
             <strong id="moveNoteTitle">Starting Position</strong>
             <span id="moveTimeTag" class="time-tag"></span>
+            <button id="moveSpeakTipBtn" class="btn btn-ghost btn-sm" title="Hear Captain Calico's tip for this move">🔊 Tip</button>
           </div>
           <p id="moveNoteBody" class="muted">Use the arrow keys or click any move to inspect Stockfish's evaluation and coaching note.</p>
         </div>
