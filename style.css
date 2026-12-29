@@ -1203,6 +1203,27 @@ body {
   color: #eef2f9;
 }
 
+.sf-proof-strip {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(228, 180, 84, 0.28);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  color: #9ef0c5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sf-proof-strip .sf-eval-chip {
+  color: var(--gold-bright);
+  font-weight: 700;
+}
+
+.sf-proof-strip .sf-refute-chip {
+  color: #fca5a5;
+}
+
 .time-tag {
   font-size: 0.75rem;
   color: var(--muted);

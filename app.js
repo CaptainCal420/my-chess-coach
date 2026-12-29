@@ -169,6 +169,7 @@ const el = {
   moveSpeakTipBtn: document.getElementById('moveSpeakTipBtn'),
   moveWhatHappened: document.getElementById('moveWhatHappened'),
   moveAdviceBody: document.getElementById('moveAdviceBody'),
+  sfProofStrip: document.getElementById('sfProofStrip'),
 
   moveListWrap: document.getElementById('moveListWrap'),
 
@@ -1153,6 +1154,18 @@ function renderCurrentMoveNote() {
   el.moveTimeTag.textContent = m.timeSpent !== null ? `⏱ ${formatSpent(m.timeSpent)}` : '';
   el.moveWhatHappened.textContent = m.coach.whatHappened || m.coach.body;
   el.moveAdviceBody.textContent = m.coach.advice || m.coach.body;
+
+  // Render concrete Stockfish 19 PV proof line + eval shift right inside Captain Calico's advice block
+  if (el.sfProofStrip) {
+    const chips = [];
+    if (m.coach.evalShift) chips.push(`<span class="sf-eval-chip">SF19: ${m.coach.evalShift}</span>`);
+    if (m.coach.proofLine) chips.push(`<span>Best line: ${m.coach.proofLine}</span>`);
+    if (m.coach.refuteLine && ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(m.classification)) {
+      chips.push(`<span class="sf-refute-chip">Refutation: ${m.coach.refuteLine}</span>`);
+    }
+    el.sfProofStrip.innerHTML = chips.join('');
+    el.sfProofStrip.classList.toggle('hidden', chips.length === 0);
+  }
 
   // Show 1-click "▶ Show Why" animated preview on slips/mistakes/misses/blunders!
   const isSlip = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(m.classification);

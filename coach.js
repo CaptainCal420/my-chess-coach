@@ -349,6 +349,122 @@ function countUnmovedMinors(chessBoard, color) {
   return unmoved;
 }
 
+function getMaterialDiff(chessBoard, color) {
+  let mine = 0;
+  let theirs = 0;
+  for (const row of chessBoard.board()) {
+    for (const p of row) {
+      if (!p || p.type === 'k') continue;
+      const v = PIECE_VALUES[p.type] || 0;
+      if (p.color === color) mine += v;
+      else theirs += v;
+    }
+  }
+  return mine - theirs;
+}
+
+function countDoubledPawns(chessBoard, color) {
+  const fileCounts = [0, 0, 0, 0, 0, 0, 0, 0];
+  const grid = chessBoard.board();
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const p = grid[r][f];
+      if (p && p.color === color && p.type === 'p') fileCounts[f]++;
+    }
+  }
+  return fileCounts.reduce((acc, c) => acc + Math.max(0, c - 1), 0);
+}
+
+/**
+ * Detect if a sliding piece on `sq` (`b`, `r`, `q`) pins an enemy piece to a higher-value enemy piece (e.g. King or Queen) behind it.
+ */
+function detectPinFromSquare(chessBoard, sq, color) {
+  const piece = chessBoard.get(sq);
+  if (!piece || piece.color !== color || !['b', 'r', 'q'].includes(piece.type)) return null;
+  const f0 = sq.charCodeAt(0) - 97;
+  const r0 = 8 - Number(sq[1]);
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const dirs = [];
+  if (piece.type === 'r' || piece.type === 'q') dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
+  if (piece.type === 'b' || piece.type === 'q') dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
+
+  for (const [dr, df] of dirs) {
+    let firstEnemy = null;
+    for (let step = 1; step < 8; step++) {
+      const r = r0 + dr * step;
+      const f = f0 + df * step;
+      if (r < 0 || r > 7 || f < 0 || f > 7) break;
+      const tSq = `${files[f]}${8 - r}`;
+      const p = chessBoard.get(tSq);
+      if (!p) continue;
+      if (p.color === color) break;
+      if (!firstEnemy) {
+        if (p.type === 'k') break;
+        firstEnemy = { sq: tSq, type: p.type, val: PIECE_VALUES[p.type] || 1 };
+      } else {
+        const behindVal = PIECE_VALUES[p.type] || 1;
+        if (behindVal > firstEnemy.val && (p.type === 'k' || p.type === 'q' || behindVal >= 5)) {
+          return {
+            pinnedSq: firstEnemy.sq,
+            pinnedName: PIECE_NAMES[firstEnemy.type],
+            behindSq: tSq,
+            behindName: PIECE_NAMES[p.type]
+          };
+        }
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Walk 4 plies of Stockfish's PV from `startFen` to extract concrete tactical proof:
+ * net material swing, checkmate, promotion, or exact SAN continuation.
+ */
+function inspectStockfishPv(startFen, pv, perspectiveColor, startMoveNum, firstMoveColor) {
+  if (!Array.isArray(pv) || !pv.length) return null;
+  const c = new Chess(startFen);
+  const startMat = getMaterialDiff(c, perspectiveColor);
+  const sanSeq = [];
+  let hitsMate = false;
+  let mateSq = '';
+  let promotes = false;
+
+  for (let i = 0; i < Math.min(4, pv.length); i++) {
+    const uci = pv[i];
+    if (!uci || uci.length < 4) break;
+    try {
+      const mv = c.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci.length > 4 ? uci[4] : undefined
+      });
+      if (!mv) break;
+      const plyMoveNum = startMoveNum + Math.floor((i + (firstMoveColor === 'b' ? 1 : 0)) / 2);
+      const prefix = mv.color === 'w' ? `${plyMoveNum}.` : (i === 0 ? `${plyMoveNum}...` : '');
+      sanSeq.push(`${prefix}${mv.san}`);
+      if (mv.promotion) promotes = true;
+      if (mv.san.includes('#')) {
+        hitsMate = true;
+        mateSq = mv.to;
+        break;
+      }
+    } catch {
+      break;
+    }
+  }
+
+  const endMat = getMaterialDiff(c, perspectiveColor);
+  return {
+    lineText: sanSeq.join(' '),
+    matDelta: endMat - startMat,
+    hitsMate,
+    isBackRankMate: hitsMate && (mateSq[1] === '1' || mateSq[1] === '8'),
+    promotes
+  };
+}
+
 function isPassedPawn(chessBoard, sq, color) {
   const fIdx = sq.charCodeAt(0) - 97;
   const rank = Number(sq[1]);
@@ -496,6 +612,14 @@ function generateCoachNote(entry, userColor) {
   const isOpening = moveNumber <= 10 && !isEndgame;
   const homeRank = color === 'w' ? '1' : '8';
   const tags = [];
+
+  const matBefore = getMaterialDiff(boardBefore, color);
+  const pinInfo = detectPinFromSquare(boardAfter, to, color);
+  const doubledBefore = countDoubledPawns(boardBefore, color);
+  const doubledAfter = countDoubledPawns(boardAfter, color);
+  const evalShiftText = `${formatScore(entry.whiteCpBefore, entry.whiteMateBefore)} → ${formatScore(entry.whiteCpAfter, entry.whiteMateAfter)}`;
+  const sfBestProof = inspectStockfishPv(fenBefore, entry.pvBest, color, moveNumber, color);
+  const sfRefuteProof = inspectStockfishPv(fenAfter, pvAfterPlayed, oppColor, color === 'w' ? moveNumber : moveNumber + 1, oppColor);
 
   // Newly created threats against the other side
   const attackedBefore = new Set(findAttackedPieces(boardBefore, oppColor, color).map((x) => x.sq));
@@ -662,11 +786,19 @@ function generateCoachNote(entry, userColor) {
         whatHappened = `${moveLabel} wins the ${PIECE_NAMES[captured]} on ${to}${san.includes('+') ? ' with check' : ''}.`;
         advice = `Clean material gain — keep your remaining fleet defended and don't rush the conversion.`;
         voiceClip = 'turn_capture_win';
+      } else if (captured === 'q' && piece === 'q' && matBefore >= 3) {
+        whatHappened = `Smart simplification! ${moveLabel} trades queens while you're up +${matBefore} in material.`;
+        advice = `Trading queens when ahead kills your opponent's counterplay and steers straight into a winning endgame.`;
+        voiceClip = 'turn_trade';
       } else {
         whatHappened = `${moveLabel} makes a logical capture on ${to} (${PIECE_NAMES[piece]} for ${PIECE_NAMES[captured]}).`;
         advice = `Solid recapture — check which newly opened file or diagonal your pieces can claim next.`;
         voiceClip = 'turn_trade';
       }
+    } else if (pinInfo) {
+      whatHappened = `Sharp tactic! ${moveLabel} pins their ${pinInfo.pinnedName} on ${pinInfo.pinnedSq} directly to their ${pinInfo.behindName} on ${pinInfo.behindSq}!`;
+      advice = `That ${pinInfo.pinnedName} is frozen in place — pile more attackers onto ${pinInfo.pinnedSq} to win it!`;
+      voiceClip = 'turn_pin';
     } else if (newlyConnectedRooks) {
       whatHappened = `${moveLabel} connects your rooks so they can see and defend each other across the rank!`;
       advice = `Connected rooks are a hallmark of strong play — now steer them onto open files.`;
@@ -744,6 +876,8 @@ function generateCoachNote(entry, userColor) {
       whatHappened,
       advice,
       body: `${whatHappened} ${advice}`,
+      proofLine: sfBestProof?.lineText || '',
+      evalShift: evalShiftText,
       tags: [],
       voiceClip: classification === 'great' ? 'best' : voiceClip
     };
@@ -872,11 +1006,36 @@ function generateCoachNote(entry, userColor) {
   }
 
   if (!whatHappened) {
-    tags.push('positional');
-    const oppFollow = refMove ? ` and allows ${color === 'w' ? `${moveNumber}...` : `${moveNumber + 1}.`}${refMove.san} to seize active play` : '';
-    whatHappened = `${moveLabel} loses coordination (${Math.round(winDrop)}% win-chance drop)${oppFollow}.`;
-    advice = explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber);
-    voiceClip = 'tip_positional';
+    if (doubledAfter > doubledBefore) {
+      tags.push('positional');
+      whatHappened = `${moveLabel} allows your pawn structure to split into doubled pawns (${evalShiftText}).`;
+      advice = explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber);
+      voiceClip = 'tip_doubled_pawns';
+    } else if (captured === 'q' && piece === 'q' && matBefore <= -3) {
+      tags.push('positional');
+      whatHappened = `${moveLabel} trades queens while you are down ${Math.abs(matBefore)} points of material, making it easier for your opponent to convert.`;
+      advice = `When behind in material, avoid queen trades and keep pieces on the board for counterplay. ${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)}`;
+      voiceClip = 'tip_positional';
+    } else {
+      tags.push('positional');
+      const refConseq = sfRefuteProof?.isBackRankMate
+        ? ` — it allows a back-rank mate threat (${sfRefuteProof.lineText})`
+        : sfRefuteProof && sfRefuteProof.matDelta >= 2
+        ? ` — Stockfish punishes it with ${sfRefuteProof.lineText} (winning +${sfRefuteProof.matDelta} material)`
+        : refMove
+        ? ` and allows ${color === 'w' ? `${moveNumber}...` : `${moveNumber + 1}.`}${refMove.san} to take over the initiative`
+        : '';
+      whatHappened = `${moveLabel} drops the eval (${evalShiftText})${refConseq}.`;
+      advice = explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber);
+      voiceClip = 'tip_positional';
+    }
+  }
+
+  // Enrich advice with concrete Stockfish 3-4 move proof when the engine sees a clear material or mate win!
+  if (sfBestProof && sfBestProof.matDelta >= 2 && !advice.includes(sfBestProof.lineText)) {
+    advice += ` Stockfish's line (${sfBestProof.lineText}) nets +${sfBestProof.matDelta} material.`;
+  } else if (sfRefuteProof && sfRefuteProof.hitsMate && !whatHappened.includes('mate')) {
+    whatHappened += ` Watch the forced mate line: ${sfRefuteProof.lineText}!`;
   }
 
   // Rushed clock warning
@@ -900,6 +1059,9 @@ function generateCoachNote(entry, userColor) {
     whatHappened,
     advice,
     body: `${whatHappened} ${advice}`,
+    proofLine: sfBestProof?.lineText || '',
+    refuteLine: sfRefuteProof?.lineText || '',
+    evalShift: evalShiftText,
     tags,
     voiceClip: classification === 'miss' ? 'tip_miss_punish' : voiceClip
   };
