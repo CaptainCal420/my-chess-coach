@@ -142,12 +142,9 @@ export class CalicoAvatar {
       }
 
       const blinkAlpha = this.blinkProgress > 0 ? Math.sin(this.blinkProgress * Math.PI) : 0;
-      const bobY = this.isSpeaking
-        ? Math.sin(this.headPhase) * (1.2 + this.smoothEnergy * 2.2)
-        : Math.sin(this.headPhase) * 0.45;
-      const tiltRad = this.isSpeaking
-        ? Math.sin(this.headPhase * 0.55) * (this.mood === 'hype' ? 0.032 : 0.018) * (0.4 + this.smoothEnergy)
-        : 0;
+      // Keep head calm and dignified (no jerky puppet bounce!)
+      const bobY = Math.sin(this.headPhase * 0.45) * 0.4;
+      const tiltRad = 0;
 
       if (this.loaded) {
         this._drawFrame(this.smoothEnergy, this.smoothWide, blinkAlpha, bobY, tiltRad);
@@ -161,19 +158,16 @@ export class CalicoAvatar {
     const baseImg = this.images.closed;
     if (!baseImg) return;
 
-    // Pick target viseme and smooth blend weight from live audio energy
+    // Restrained conversational mouth blend (never flapping into a screaming horror jaw)
     let activeImg = null;
     let activeAlpha = 0;
-    if (energy > 0.07) {
-      if (energy < 0.34) {
+    if (energy > 0.08) {
+      if (energy < 0.48) {
         activeImg = this.images.narrow;
-        activeAlpha = Math.min(1, (energy - 0.06) / 0.24);
-      } else if (energy < 0.66) {
-        activeImg = wideBias > 0.48 ? this.images.wide : this.images.round;
-        activeAlpha = Math.min(1, (energy - 0.18) / 0.32);
+        activeAlpha = Math.min(0.85, (energy - 0.07) / 0.35);
       } else {
-        activeImg = this.images.wide;
-        activeAlpha = Math.min(1, 0.72 + (energy - 0.6) * 0.7);
+        activeImg = this.images.round;
+        activeAlpha = Math.min(0.72, 0.42 + (energy - 0.48) * 0.55);
       }
     }
 
@@ -186,10 +180,6 @@ export class CalicoAvatar {
 
       ctx.save();
       ctx.translate(w / 2, h / 2 + bobY);
-      if (tiltRad) ctx.rotate(tiltRad);
-      const scale = 1.03 + energy * 0.025;
-      ctx.scale(scale, scale);
-
       ctx.globalAlpha = 1;
       ctx.drawImage(baseImg, -w / 2, -h / 2, w, h);
 

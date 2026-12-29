@@ -129,7 +129,9 @@ const el = {
   btnPauseNarration: document.getElementById('btnPauseNarration'),
   btnStopNarration: document.getElementById('btnStopNarration'),
   narrationBanner: document.getElementById('narrationBanner'),
+  narrationAvatarShell: document.getElementById('narrationAvatarShell'),
   narrationAvatar: document.getElementById('narrationAvatar'),
+  narrationVideo: document.getElementById('narrationVideo'),
   narrationKicker: document.getElementById('narrationKicker'),
   narrationLine: document.getElementById('narrationLine'),
   btnFlip: document.getElementById('btnFlip'),
@@ -167,7 +169,9 @@ const el = {
   fpSignalMeta: document.getElementById('fpSignalMeta'),
   fpSignalsList: document.getElementById('fpSignalsList'),
 
+  calicoAvatarShell: document.getElementById('calicoAvatarShell'),
   calicoAvatar: document.getElementById('calicoAvatar'),
+  calicoVideo: document.getElementById('calicoVideo'),
   voiceEq: document.getElementById('voiceEq'),
   blockOnBoard: document.getElementById('blockOnBoard'),
   blockAdvice: document.getElementById('blockAdvice'),
@@ -236,15 +240,21 @@ const HEARTBREAK_CLIPS = new Set([
   'wrong_1', 'wrong_2', 'tip_doubled_pawns', 'tip_miss_punish'
 ]);
 
+const NEURAL_VIDEO_CLIPS = new Set([
+  'intro_win', 'intro_loss', 'checkmate', 'blunder', 'mistake', 'best',
+  'turn_capture_win', 'opp_threat', 'opp_mistake',
+  'tip_hung_piece', 'tip_ignored_threat', 'tip_positional'
+]);
+
 const calicoAvatar = new CalicoAvatar([el.calicoAvatar, el.narrationAvatar]);
 
 function setSpeakingUi(isSpeaking, mood = null) {
-  el.calicoAvatar?.classList.toggle('speaking', isSpeaking);
-  el.narrationAvatar?.classList.toggle('speaking', isSpeaking);
+  el.calicoAvatarShell?.classList.toggle('speaking', isSpeaking);
+  el.narrationAvatarShell?.classList.toggle('speaking', isSpeaking);
   el.voiceEq?.classList.toggle('active', isSpeaking);
 
-  el.calicoAvatar?.classList.toggle('mood-hype', isSpeaking && mood === 'hype');
-  el.calicoAvatar?.classList.toggle('mood-heartbreak', isSpeaking && mood === 'heartbreak');
+  el.calicoAvatarShell?.classList.toggle('mood-hype', isSpeaking && mood === 'hype');
+  el.calicoAvatarShell?.classList.toggle('mood-heartbreak', isSpeaking && mood === 'heartbreak');
   el.narrationBanner?.classList.toggle('mood-hype', isSpeaking && mood === 'hype');
   el.narrationBanner?.classList.toggle('mood-heartbreak', isSpeaking && mood === 'heartbreak');
   if (!isSpeaking) calicoAvatar.stopSpeaking();
@@ -260,6 +270,14 @@ function stopCalicoAudio() {
     }
     state.activeAudio = null;
   }
+  if (el.calicoVideo) {
+    try { el.calicoVideo.pause(); } catch { /* ignore */ }
+    el.calicoVideo.classList.add('hidden');
+  }
+  if (el.narrationVideo) {
+    try { el.narrationVideo.pause(); } catch { /* ignore */ }
+    el.narrationVideo.classList.add('hidden');
+  }
   calicoAvatar.stopSpeaking();
   setSpeakingUi(false, null);
 }
@@ -273,6 +291,60 @@ function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
     ? Math.min(1.06, baseRate + 0.06)
     : (mood === 'heartbreak' ? Math.max(0.88, baseRate - 0.04) : baseRate);
 
+  // Use real WanInfiniteTalk neural talking-head MP4 when available for this clip!
+  if (NEURAL_VIDEO_CLIPS.has(clipKey) && el.calicoVideo) {
+    return new Promise((resolve) => {
+      const vid = el.calicoVideo;
+      const navVid = el.narrationVideo;
+      const src = `./video/calico/${clipKey}.mp4`;
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        vid.onended = null;
+        vid.onerror = null;
+        if (state.activeAudio === vid) {
+          state.activeAudio = null;
+          vid.classList.add('hidden');
+          navVid?.classList.add('hidden');
+          try { navVid?.pause(); } catch { /* ignore */ }
+          setSpeakingUi(false, null);
+        }
+        resolve();
+      };
+
+      vid.src = src;
+      vid.playbackRate = emoRate;
+      vid.currentTime = 0;
+      vid.classList.remove('hidden');
+      vid.onended = done;
+      vid.onerror = () => {
+        // Seamless fallback to MP3 if a neural video clip isn't deployed yet
+        vid.classList.add('hidden');
+        navVid?.classList.add('hidden');
+        finished = true;
+        playAudioFallback(clipKey, mood, emoRate).then(resolve);
+      };
+
+      if (navVid && !el.narrationBanner?.classList.contains('hidden')) {
+        navVid.src = src;
+        navVid.playbackRate = emoRate;
+        navVid.currentTime = 0;
+        navVid.classList.remove('hidden');
+        navVid.play().catch(() => {});
+      }
+
+      state.activeAudio = vid;
+      setSpeakingUi(true, mood);
+      const p = vid.play();
+      if (p && typeof p.catch === 'function') p.catch(done);
+    });
+  }
+
+  return playAudioFallback(clipKey, mood, emoRate);
+}
+
+function playAudioFallback(clipKey, mood, emoRate) {
   return new Promise((resolve) => {
     try {
       const audio = new Audio(`./audio/calico/${clipKey}.mp3?v=2`);
@@ -294,9 +366,7 @@ function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
       audio.addEventListener('ended', done);
       audio.addEventListener('error', done);
       const p = audio.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(done);
-      }
+      if (p && typeof p.catch === 'function') p.catch(done);
     } catch {
       resolve();
     }

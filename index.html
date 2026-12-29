@@ -151,7 +151,10 @@
       </div>
 
       <div id="narrationBanner" class="narration-banner hidden" role="status" aria-live="polite">
-        <canvas width="128" height="128" class="narration-avatar" id="narrationAvatar" aria-label="Talking Captain Calico"></canvas>
+        <div class="avatar-shell narration-avatar" id="narrationAvatarShell">
+          <canvas width="128" height="128" class="avatar-canvas" id="narrationAvatar" aria-label="Talking Captain Calico"></canvas>
+          <video id="narrationVideo" class="avatar-video hidden" playsinline muted></video>
+        </div>
         <div class="narration-text">
           <div class="narration-kicker" id="narrationKicker">Captain Calico • Live Narration</div>
           <div class="narration-line" id="narrationLine">Starting slow turn-by-turn review...</div>
@@ -204,7 +207,10 @@
       <!-- Always-Visible Turn-by-Turn Captain Calico Advice Card -->
       <div class="turn-coach-card" id="currentMoveNoteCard">
         <div class="turn-coach-top">
-          <canvas width="160" height="160" class="calico-avatar" id="calicoAvatar" aria-label="Talking Coach Captain Calico"></canvas>
+          <div class="avatar-shell calico-avatar" id="calicoAvatarShell">
+            <canvas width="160" height="160" class="avatar-canvas" id="calicoAvatar" aria-label="Talking Coach Captain Calico"></canvas>
+            <video id="calicoVideo" class="avatar-video hidden" playsinline></video>
+          </div>
           <div class="turn-coach-heading">
             <div class="turn-badge-row">
               <span id="moveBadge" class="class-badge badge-best">Start</span>
