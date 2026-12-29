@@ -349,6 +349,64 @@ function countUnmovedMinors(chessBoard, color) {
   return unmoved;
 }
 
+function isPassedPawn(chessBoard, sq, color) {
+  const fIdx = sq.charCodeAt(0) - 97;
+  const rank = Number(sq[1]);
+  const opp = color === 'w' ? 'b' : 'w';
+  const grid = chessBoard.board();
+  for (let r = 0; r < 8; r++) {
+    const curRank = 8 - r;
+    const ahead = color === 'w' ? curRank > rank : curRank < rank;
+    if (!ahead) continue;
+    for (let f = Math.max(0, fIdx - 1); f <= Math.min(7, fIdx + 1); f++) {
+      const p = grid[r][f];
+      if (p && p.color === opp && p.type === 'p') return false;
+    }
+  }
+  return true;
+}
+
+function isPawnChainMove(chessBoard, sq, color) {
+  const fIdx = sq.charCodeAt(0) - 97;
+  const rank = Number(sq[1]);
+  const backRank = color === 'w' ? rank - 1 : rank + 1;
+  if (backRank < 1 || backRank > 8) return false;
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  for (const df of [-1, 1]) {
+    const nf = fIdx + df;
+    if (nf < 0 || nf > 7) continue;
+    const p = chessBoard.get(`${files[nf]}${backRank}`);
+    if (p && p.color === color && p.type === 'p') return true;
+  }
+  return false;
+}
+
+function areRooksConnected(chessBoard, color) {
+  const grid = chessBoard.board();
+  const rooks = [];
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const p = grid[r][f];
+      if (p && p.color === color && p.type === 'r') rooks.push({ r, f });
+    }
+  }
+  if (rooks.length < 2) return false;
+  const [a, b] = rooks;
+  if (a.r === b.r) {
+    for (let f = Math.min(a.f, b.f) + 1; f < Math.max(a.f, b.f); f++) {
+      if (grid[a.r][f]) return false;
+    }
+    return true;
+  }
+  if (a.f === b.f) {
+    for (let r = Math.min(a.r, b.r) + 1; r < Math.max(a.r, b.r); r++) {
+      if (grid[r][a.f]) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 /**
  * Explain in concrete chess English WHAT the engine's recommended alternative (`bestUci`) accomplishes.
  */
@@ -579,75 +637,97 @@ function generateCoachNote(entry, userColor) {
     let advice = '';
     let voiceClip = 'turn_solid';
 
+    const wasInCheck = boardBefore.inCheck();
+    const wasInDanger = boardBefore.isAttacked(from, oppColor) && !boardAfter.isAttacked(to, oppColor);
+    const newlyConnectedRooks = !areRooksConnected(boardBefore, color) && areRooksConnected(boardAfter, color);
+
     if (san === 'O-O' || san === 'O-O-O') {
-      whatHappened = `${moveLabel} castles your king behind a pawn shield and brings your rook toward the center.`;
-      advice = `Great habit — getting castled early prevents central pins and lets you play aggressively in the middlegame.`;
+      whatHappened = `${moveLabel} castles your king behind a fortress pawn shield and brings your rook into action.`;
+      advice = `Smart seamanship — getting castled early keeps your king clear of central cannon fire!`;
       voiceClip = 'castle';
+    } else if (wasInCheck && piece === 'k') {
+      whatHappened = `${moveLabel} dodges the check cleanly, sliding your king out of harm's way to ${to}.`;
+      advice = `Good composure under fire — once the king is safe, look right back for counterplay.`;
+      voiceClip = 'tip_dodge_check';
     } else if (captured) {
       const capVal = PIECE_VALUES[captured] || 1;
       const myVal = PIECE_VALUES[piece] || 1;
+      const targetWasUndefended = !boardBefore.isAttacked(to, oppColor);
       const stillSafe = !boardAfter.isAttacked(to, oppColor);
-      if (stillSafe || capVal > myVal) {
+      if (targetWasUndefended && capVal >= 3) {
+        whatHappened = `BOOM! ${moveLabel} snatches their completely undefended ${PIECE_NAMES[captured]} on ${to}!`;
+        advice = `Free plunder! Whenever you pull ahead in material, stay calm, keep your pieces guarded, and simplify cleanly.`;
+        voiceClip = 'tip_free_piece';
+      } else if (stillSafe || capVal > myVal) {
         whatHappened = `${moveLabel} wins the ${PIECE_NAMES[captured]} on ${to}${san.includes('+') ? ' with check' : ''}.`;
-        advice = `When you pull ahead in material, keep your pieces defended and trade down cleanly rather than taking wild risks.`;
+        advice = `Clean material gain — keep your remaining fleet defended and don't rush the conversion.`;
         voiceClip = 'turn_capture_win';
       } else {
-        whatHappened = `${moveLabel} trades material on ${to} (${PIECE_NAMES[piece]} for ${PIECE_NAMES[captured]}).`;
-        advice = `Good exchange — after any trade, check which of your remaining pieces can step into the newly opened square.`;
+        whatHappened = `${moveLabel} makes a logical capture on ${to} (${PIECE_NAMES[piece]} for ${PIECE_NAMES[captured]}).`;
+        advice = `Solid recapture — check which newly opened file or diagonal your pieces can claim next.`;
         voiceClip = 'turn_trade';
       }
+    } else if (newlyConnectedRooks) {
+      whatHappened = `${moveLabel} connects your rooks so they can see and defend each other across the rank!`;
+      advice = `Connected rooks are a hallmark of strong play — now steer them onto open files.`;
+      voiceClip = 'tip_connect_rooks';
+    } else if (wasInDanger && piece !== 'p') {
+      whatHappened = `Good awareness! ${moveLabel} calmly steps your threatened ${PIECE_NAMES[piece]} out of trouble to ${to}.`;
+      advice = `Spotting enemy threats before they land keeps your whole fleet alive.`;
+      voiceClip = 'tip_calm_escape';
     } else if (san.includes('+')) {
       whatHappened = `${moveLabel} puts the enemy king in check from ${to}.`;
-      advice = `Checks are strongest when they force the king onto a worse square or set up a follow-up capture on the next turn.`;
+      advice = `Checks are deadliest when they force the king onto a bad square or set up a follow-up capture.`;
       voiceClip = 'turn_check';
+    } else if (piece === 'p' && !isOpening && isPassedPawn(boardAfter, to, color)) {
+      whatHappened = `Aha! ${moveLabel} pushes a passed pawn to ${to} with no enemy pawns left to stop it!`;
+      advice = `Passed pawns must be pushed — escort it forward with your rook or king toward promotion!`;
+      voiceClip = 'tip_passed_pawn';
     } else if (isOpening && piece === 'p' && CENTER_SQUARES.has(to)) {
       whatHappened = `${moveLabel} stakes a direct claim in the center (${to}) and opens diagonals for your bishop and queen.`;
-      advice = `Follow up by developing your knights and bishops toward the center so those central pawns stay well supported.`;
+      advice = `Best by test — follow up by developing your knights and bishops toward the center.`;
       voiceClip = 'turn_center_open';
     } else if (isOpening && (piece === 'n' || piece === 'b') && from[1] === homeRank) {
       const threatNote = newThreats.length && newThreats[0].value >= 3
         ? ` while immediately pressuring their ${PIECE_NAMES[newThreats[0].type]} on ${newThreats[0].sq}`
         : '';
       whatHappened = `${moveLabel} develops your ${PIECE_NAMES[piece]} off the back rank onto an active square (${to})${threatNote}.`;
-      advice = `Keep bringing out your remaining back-rank pieces once each and look to castle as soon as the path is clear.`;
+      advice = `Great opening discipline — keep bringing out your remaining pieces and prepare to castle.`;
       voiceClip = 'turn_develop_minor';
     } else if (isOpening && piece === 'q' && countUnmovedMinors(boardBefore, color) >= 2) {
       whatHappened = `${moveLabel} brings your queen out early while minor pieces are still waiting on the back rank.`;
-      advice = `It worked here, just watch out for enemy knights and bishops attacking your queen to gain free development moves.`;
+      advice = `It worked here, just watch out for enemy knights and bishops chasing your queen for free tempo.`;
       voiceClip = 'turn_early_queen';
     } else if (newThreats.length >= 2 && newThreats[0].value >= 3 && newThreats[1].value >= 3) {
-      whatHappened = `${moveLabel} creates a double attack from ${to}, eyeing both ${newThreats[0].sq} and ${newThreats[1].sq}!`;
-      advice = `Double attacks and forks are how games are won — always look for squares that target two loose enemy pieces at once.`;
+      whatHappened = `${moveLabel} unleashes a double attack from ${to}, eyeing both ${newThreats[0].sq} and ${newThreats[1].sq}!`;
+      advice = `Forks and double attacks win wars — always hunt for squares that hit two loose pieces at once.`;
       voiceClip = 'best';
     } else if (piece === 'b' && newThreats.length > 0) {
       whatHappened = `${moveLabel} lines your bishop up along a sharp diagonal, putting pressure on ${newThreats[0].sq}.`;
       advice = `Long-range bishops shine when they pin or tie down enemy defenders along open diagonals.`;
       voiceClip = 'turn_pin';
     } else if (piece === 'r') {
-      whatHappened = `${moveLabel} repositions your rook onto the ${to[0]}-file to contest open lanes.`;
+      whatHappened = `${moveLabel} lines your rook up on the ${to[0]}-file to control critical squares.`;
       advice = `Look to double your rooks or invade the 7th/8th rank once the file opens up.`;
       voiceClip = 'turn_rook_file';
     } else if (isEndgame && piece === 'k') {
       whatHappened = `${moveLabel} activates your king toward ${to} for the endgame.`;
-      advice = `Once heavy pieces come off the board, an active central king is worth an extra minor piece for escorting pawns.`;
+      advice = `Once heavy pieces come off, an active central king is worth an extra minor piece!`;
       voiceClip = 'turn_endgame_king';
+    } else if (piece === 'p' && isPawnChainMove(boardAfter, to, color)) {
+      whatHappened = `Nice idea! ${moveLabel} links your pawns into a solid pawn chain on ${to}.`;
+      advice = `Connected pawn chains are tough to crack — just keep an eye on the base pawn at the bottom of the chain.`;
+      voiceClip = 'tip_pawn_chain';
     } else if (piece === 'p') {
-      whatHappened = `${moveLabel} advances your pawn to ${to} to gain space and fight for key squares.`;
-      advice = `Every pawn push permanently changes your structure — just make sure the squares beside it stay defended.`;
+      whatHappened = `${moveLabel} advances your pawn to ${to} to claim space and fight for key squares.`;
+      advice = `Every pawn push permanently changes your structure — make sure the squares beside it stay defended.`;
       voiceClip = 'turn_pawn_push';
     } else {
-      const wasInDanger = boardBefore.isAttacked(from, oppColor) && !boardAfter.isAttacked(to, oppColor);
-      if (wasInDanger) {
-        whatHappened = `${moveLabel} safely sidesteps danger on ${from} and moves your ${PIECE_NAMES[piece]} to ${to}.`;
-        advice = `Clean defensive awareness — saving a threatened piece without losing activity keeps your position rock solid.`;
-        voiceClip = 'turn_defend';
-      } else {
-        whatHappened = `${moveLabel} improves your ${PIECE_NAMES[piece]} to ${to}${EXTENDED_CENTER.has(to) ? ', tightening control around the center' : ''}.`;
-        advice = classification === 'good' && bestLabel
-          ? `Solid choice. (${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)})`
-          : `Good patience — improving your least active piece keeps pressure building naturally.`;
-        voiceClip = classification === 'best' ? 'best' : 'turn_solid';
-      }
+      whatHappened = `${moveLabel} improves your ${PIECE_NAMES[piece]} to ${to}${EXTENDED_CENTER.has(to) ? ', tightening control around the center' : ''}.`;
+      advice = classification === 'good' && bestLabel
+        ? `Solid choice. (${explainBetterMove(fenBefore, bestUci, bestSan, color, moveNumber)})`
+        : `Good patience — improving your least active piece keeps pressure building naturally.`;
+      voiceClip = classification === 'best' ? 'best' : 'turn_solid';
     }
 
     const headPrefix = classification === 'book'
@@ -821,7 +901,7 @@ function generateCoachNote(entry, userColor) {
     advice,
     body: `${whatHappened} ${advice}`,
     tags,
-    voiceClip: classification === 'miss' ? 'tip_missed_tactic' : voiceClip
+    voiceClip: classification === 'miss' ? 'tip_miss_punish' : voiceClip
   };
 }
 

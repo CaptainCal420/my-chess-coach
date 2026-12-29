@@ -214,12 +214,14 @@ function getCurrentPace() {
 
 const HYPE_CLIPS = new Set([
   'checkmate', 'intro_win', 'turn_capture_win', 'turn_check',
-  'best', 'correct_1', 'correct_2', 'correct_3', 'opp_mistake', 'turn_pin'
+  'best', 'correct_1', 'correct_2', 'correct_3', 'opp_mistake', 'turn_pin',
+  'tip_passed_pawn', 'tip_connect_rooks', 'tip_free_piece'
 ]);
 
 const HEARTBREAK_CLIPS = new Set([
   'intro_loss', 'blunder', 'mistake', 'tip_hung_piece', 'tip_missed_mate',
-  'tip_trapped_piece', 'tip_ignored_threat', 'tip_rushed_move', 'tip_king_safety', 'wrong_1', 'wrong_2'
+  'tip_trapped_piece', 'tip_ignored_threat', 'tip_rushed_move', 'tip_king_safety',
+  'wrong_1', 'wrong_2', 'tip_doubled_pawns', 'tip_miss_punish'
 ]);
 
 function setSpeakingUi(isSpeaking, mood = null) {
