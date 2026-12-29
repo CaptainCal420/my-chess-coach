@@ -1011,15 +1011,54 @@ function renderAdvancedStats() {
   ];
 
   el.moveScoreboard.innerHTML =
-    `<div class="sb-row sb-head"><span>Category</span><span class="sb-num">${g.whiteUser.slice(0, 8)}</span><span></span><span class="sb-num">${g.blackUser.slice(0, 8)}</span></div>` +
-    rows.map((r) => `
-      <div class="sb-row">
+    `<div class="sb-row sb-head"><span>Category (click count to jump)</span><span class="sb-num">${g.whiteUser.slice(0, 8)}</span><span></span><span class="sb-num">${g.blackUser.slice(0, 8)}</span></div>` +
+    rows.map((r) => {
+      const wCnt = a.counts.w[r.key] ?? 0;
+      const bCnt = a.counts.b[r.key] ?? 0;
+      return `<div class="sb-row">
         <span>${r.label}</span>
-        <span class="sb-num" style="color:${r.bg}">${a.counts.w[r.key] ?? 0}</span>
+        <button class="sb-num-btn" data-side="w" data-cat="${r.key}" style="color:${r.bg}" ${wCnt === 0 ? 'disabled' : ''} title="Click to jump to White's ${r.label} move${wCnt > 1 ? 's' : ''}">${wCnt}</button>
         <span class="sb-icon" style="background:${r.bg};color:${r.fg}">${r.icon}</span>
-        <span class="sb-num" style="color:${r.bg}">${a.counts.b[r.key] ?? 0}</span>
-      </div>
-    `).join('');
+        <button class="sb-num-btn" data-side="b" data-cat="${r.key}" style="color:${r.bg}" ${bCnt === 0 ? 'disabled' : ''} title="Click to jump to Black's ${r.label} move${bCnt > 1 ? 's' : ''}">${bCnt}</button>
+      </div>`;
+    }).join('') +
+    `<div id="sbJumpStrip" class="sb-jump-strip hidden"></div>`;
+
+  let lastSbKey = '';
+  let lastSbIdx = -1;
+  el.moveScoreboard.querySelectorAll('.sb-num-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const side = btn.dataset.side;
+      const cat = btn.dataset.cat;
+      const matches = a.moves.filter((m) => m.color === side && m.classification === cat);
+      if (!matches.length) return;
+
+      const key = `${side}:${cat}`;
+      if (key === lastSbKey) {
+        lastSbIdx = (lastSbIdx + 1) % matches.length;
+      } else {
+        lastSbKey = key;
+        lastSbIdx = 0;
+      }
+
+      const target = matches[lastSbIdx];
+      jumpToPly(target.ply);
+
+      const strip = document.getElementById('sbJumpStrip');
+      if (strip) {
+        const who = side === 'w' ? g.whiteUser : g.blackUser;
+        strip.classList.remove('hidden');
+        strip.innerHTML = `<span class="muted" style="font-size:0.74rem">${who} • ${cat}:</span>` +
+          matches.map((m, idx) => `<button class="sb-jump-chip${idx === lastSbIdx ? ' active' : ''}" data-ply="${m.ply}">${m.moveNumber}${m.color === 'w' ? '.' : '...'}${m.san}</button>`).join('');
+        strip.querySelectorAll('.sb-jump-chip').forEach((chip) => {
+          chip.addEventListener('click', () => {
+            jumpToPly(Number(chip.dataset.ply));
+            strip.querySelectorAll('.sb-jump-chip').forEach((c) => c.classList.toggle('active', c === chip));
+          });
+        });
+      }
+    });
+  });
 
   // 2. Unlocked Advanced Stats (Opening, Tactics, Strategy, Endgame) for BOTH sides
   const w = a.advanced.w;

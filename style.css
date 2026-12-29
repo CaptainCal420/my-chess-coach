@@ -1325,6 +1325,57 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+.sb-num-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: all 0.14s;
+}
+
+.sb-num-btn:hover:not(:disabled) {
+  background: rgba(228, 180, 84, 0.16);
+  border-color: var(--gold);
+  transform: scale(1.08);
+}
+
+.sb-num-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.sb-jump-strip {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.sb-jump-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inner);
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sb-jump-chip:hover,
+.sb-jump-chip.active {
+  border-color: var(--gold);
+  background: rgba(228, 180, 84, 0.2);
+  color: var(--gold-bright);
+}
+
 .sb-icon {
   width: 22px;
   height: 22px;
