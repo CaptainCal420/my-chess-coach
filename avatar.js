@@ -158,19 +158,8 @@ export class CalicoAvatar {
     const baseImg = this.images.closed;
     if (!baseImg) return;
 
-    // Restrained conversational mouth blend (never flapping into a screaming horror jaw)
-    let activeImg = null;
-    let activeAlpha = 0;
-    if (energy > 0.08) {
-      if (energy < 0.48) {
-        activeImg = this.images.narrow;
-        activeAlpha = Math.min(0.85, (energy - 0.07) / 0.35);
-      } else {
-        activeImg = this.images.round;
-        activeAlpha = Math.min(0.72, 0.42 + (energy - 0.48) * 0.55);
-      }
-    }
-
+    // Keep non-video fallback clips calm & blinking (zero puppet mouth-flapping!)
+    // Real lip-sync comes from the WanInfiniteTalk neural MP4s in ./video/calico/
     for (const canvas of this.canvases) {
       const ctx = canvas.getContext('2d');
       if (!ctx) continue;
@@ -183,12 +172,7 @@ export class CalicoAvatar {
       ctx.globalAlpha = 1;
       ctx.drawImage(baseImg, -w / 2, -h / 2, w, h);
 
-      if (activeImg && activeAlpha > 0.02) {
-        ctx.globalAlpha = activeAlpha;
-        ctx.drawImage(activeImg, -w / 2, -h / 2, w, h);
-      }
-
-      if (blinkAlpha > 0.05 && this.images.blink && energy < 0.35) {
+      if (blinkAlpha > 0.05 && this.images.blink) {
         ctx.globalAlpha = blinkAlpha * 0.92;
         ctx.drawImage(this.images.blink, -w / 2, -h / 2, w, h);
       }
