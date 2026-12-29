@@ -135,6 +135,10 @@ export function normalizeChessComGame(raw, targetUsername = '') {
   const fullMoveMatches = (raw.pgn || '').match(/\b\d+\.\s+[A-Za-z0-9O+#=-]+/g);
   const moveCount = fullMoveMatches ? fullMoveMatches.length : 0;
   const endReason = outcome === 'win' ? oppRes : (outcome === 'loss' ? myRes : myRes);
+  const ecoMatch = (raw.pgn || '').match(/\[ECOUrl\s+"([^"]+)"\]/);
+  const openingName = ecoMatch
+    ? decodeURIComponent(ecoMatch[1].split('/').pop() || '').replace(/-/g, ' ').replace(/\s+\d+\..*$/, '').trim()
+    : '';
 
   return {
     id,
@@ -152,6 +156,7 @@ export function normalizeChessComGame(raw, targetUsername = '') {
     userRating: userColor === 'w' ? whiteRating : blackRating,
     outcome,
     endReason,
+    openingName,
     moveCount,
     endTime,
     timeControl,
@@ -266,7 +271,10 @@ export function pvToSanList(fen, pv, maxPlies = 6) {
   return out;
 }
 
-function classifyMove(winDrop, isBest, bestWasMate, playedMissedMate) {
+function classifyMove(winDrop, isBest, bestWasMate, playedMissedMate, { ply = 99, oppJustBlundered = false, moverWinBefore = 50, moverWinAfter = 50 } = {}) {
+  if (ply <= 6 && winDrop <= 2.8) return 'book';
+  if (oppJustBlundered && (isBest || winDrop <= 1.8) && moverWinAfter >= 58) return 'great';
+  if (oppJustBlundered && winDrop >= 14 && moverWinBefore >= 60) return 'miss';
   if (isBest || winDrop <= 1.2) return 'best';
   if (playedMissedMate && winDrop >= 12) return 'blunder';
   if (winDrop <= 3.5) return 'excellent';
@@ -274,6 +282,29 @@ function classifyMove(winDrop, isBest, bestWasMate, playedMissedMate) {
   if (winDrop <= 13.5) return 'inaccuracy';
   if (winDrop <= 22) return 'mistake';
   return 'blunder';
+}
+
+function accToGrade(acc) {
+  if (acc === null || acc === undefined || Number.isNaN(acc)) return '—';
+  if (acc >= 93) return 'A+';
+  if (acc >= 87) return 'A';
+  if (acc >= 81) return 'B+';
+  if (acc >= 75) return 'B';
+  if (acc >= 68) return 'C+';
+  if (acc >= 60) return 'C';
+  if (acc >= 50) return 'D';
+  return 'F';
+}
+
+function estimatePerformanceElo(accuracy, acpl, baseRating = 800) {
+  // Calibrated Chess.com-style game rating estimate blending accuracy & ACPL
+  const accScore = Math.max(200, Math.min(2700, Math.round(250 + Math.pow(Math.max(0, accuracy) / 100, 1.55) * 2150)));
+  const acplScore = Math.max(200, Math.min(2700, Math.round(2550 - Math.min(220, acpl) * 10.2)));
+  const rawEst = Math.round(accScore * 0.65 + acplScore * 0.35);
+  const anchor = Number(baseRating) || 800;
+  // Blend softly with player's rating bracket so 800s playing an 85% game see ~1200-1400 (realistic, motivating!)
+  const blended = Math.round((rawEst * 0.72 + (anchor + (accuracy - 70) * 14) * 0.28) / 10) * 10;
+  return Math.max(200, Math.min(2900, blended));
 }
 
 /**
@@ -543,7 +574,7 @@ function generateCoachNote(entry, userColor) {
   }
 
   // Strong / Good User Moves — Concrete praise & tactical/strategic explanation (zero generic filler!)
-  if (classification === 'best' || classification === 'excellent' || classification === 'good') {
+  if (classification === 'book' || classification === 'great' || classification === 'best' || classification === 'excellent' || classification === 'good') {
     let whatHappened = '';
     let advice = '';
     let voiceClip = 'turn_solid';
@@ -619,14 +650,22 @@ function generateCoachNote(entry, userColor) {
       }
     }
 
-    const headPrefix = classification === 'best' ? 'Strong Move' : classification === 'excellent' ? 'Solid Move' : 'Playable Move';
+    const headPrefix = classification === 'book'
+      ? 'Book Move'
+      : classification === 'great'
+      ? 'Great Move!'
+      : classification === 'best'
+      ? 'Strong Move'
+      : classification === 'excellent'
+      ? 'Solid Move'
+      : 'Playable Move';
     return {
       headline: `${headPrefix}: ${moveLabel}`,
       whatHappened,
       advice,
       body: `${whatHappened} ${advice}`,
       tags: [],
-      voiceClip
+      voiceClip: classification === 'great' ? 'best' : voiceClip
     };
   }
 
@@ -772,6 +811,7 @@ function generateCoachNote(entry, userColor) {
   const labelMap = {
     inaccuracy: `Small Slip: ${moveLabel}`,
     mistake: `Mistake: ${moveLabel}`,
+    miss: `Missed Chance: ${moveLabel}`,
     blunder: `Turning Point: ${moveLabel}`
   };
 
@@ -781,7 +821,7 @@ function generateCoachNote(entry, userColor) {
     advice,
     body: `${whatHappened} ${advice}`,
     tags,
-    voiceClip
+    voiceClip: classification === 'miss' ? 'tip_missed_tactic' : voiceClip
   };
 }
 
@@ -846,10 +886,11 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
   const whiteAccs = [];
   const blackAccs = [];
   const counts = {
-    w: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-    b: { best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 }
+    w: { book: 0, great: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 },
+    b: { book: 0, great: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 }
   };
 
+  let prevOppBlundered = false;
   for (let i = 0; i < verboseMoves.length; i++) {
     const m = verboseMoves[i];
     const before = evals[i];
@@ -863,22 +904,37 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     const moverWinAfter = color === 'w' ? winWhiteAfter : 100 - winWhiteAfter;
     const winDrop = Math.max(0, moverWinBefore - moverWinAfter);
 
+    const cpBeforeMover = Math.max(-1000, Math.min(1000, color === 'w' ? before.whiteCp : -before.whiteCp));
+    const cpAfterMover = Math.max(-1000, Math.min(1000, color === 'w' ? after.whiteCp : -after.whiteCp));
+    const cpLoss = Math.max(0, cpBeforeMover - cpAfterMover);
+
     const playedUci = `${m.from}${m.to}${m.promotion || ''}`;
     const isBest = Boolean(before.bestMove && before.bestMove === playedUci);
     const bestWasMate = before.whiteMate !== null && ((color === 'w' && before.whiteMate > 0) || (color === 'b' && before.whiteMate < 0));
     const playedMissedMate = bestWasMate && !(after.whiteMate !== null && ((color === 'w' && after.whiteMate > 0) || (color === 'b' && after.whiteMate < 0)));
 
-    const classification = classifyMove(winDrop, isBest, bestWasMate, playedMissedMate);
+    const classification = classifyMove(winDrop, isBest, bestWasMate, playedMissedMate, {
+      ply: i + 1,
+      oppJustBlundered: prevOppBlundered,
+      moverWinBefore,
+      moverWinAfter
+    });
+    prevOppBlundered = classification === 'blunder' || classification === 'mistake';
+
     const accuracy = winDropToAccuracy(winDrop);
     if (color === 'w') whiteAccs.push(accuracy);
     else blackAccs.push(accuracy);
     counts[color][classification]++;
+
+    const nonPawns = countNonPawnPieces(new Chess(fens[i]));
+    const phase = moveNumber <= 10 && nonPawns > 10 ? 'opening' : (nonPawns <= 6 ? 'endgame' : 'middlegame');
 
     const bestSan = before.bestMove ? uciToSan(fens[i], before.bestMove) : '';
     const entry = {
       ply: i + 1,
       moveNumber,
       color,
+      phase,
       san: m.san,
       uci: playedUci,
       from: m.from,
@@ -894,6 +950,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
       winWhiteBefore,
       winWhiteAfter,
       winDrop,
+      cpLoss,
       accuracy,
       classification,
       bestUci: before.bestMove || '',
@@ -908,13 +965,86 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     moves.push(entry);
   }
 
-  const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : 0);
-  const whiteAccuracy = avg(whiteAccs);
-  const blackAccuracy = avg(blackAccs);
+  const avg = (arr) => (arr.length ? Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10 : null);
+  const whiteAccuracy = avg(whiteAccs) ?? 0;
+  const blackAccuracy = avg(blackAccs) ?? 0;
+
+  // Compute rich Advanced Stats (Phase Grades, ACPL, Performance Elo, Tactical Radar, Swings, Clock)
+  const buildSideStats = (sideColor, baseRating) => {
+    const sideMoves = moves.filter((m) => m.color === sideColor);
+    const acpl = avg(sideMoves.map((m) => m.cpLoss)) ?? 0;
+    const overallAcc = sideColor === 'w' ? whiteAccuracy : blackAccuracy;
+    const perfElo = estimatePerformanceElo(overallAcc, acpl, baseRating);
+    const phaseAcc = (ph) => avg(sideMoves.filter((m) => m.phase === ph).map((m) => m.accuracy));
+    const opAcc = phaseAcc('opening');
+    const midAcc = phaseAcc('middlegame');
+    const endAcc = phaseAcc('endgame');
+
+    const capAcc = avg(sideMoves.filter((m) => m.captured).map((m) => m.accuracy));
+    const defAcc = avg(sideMoves.filter((m) => (sideColor === 'w' ? m.whiteCpBefore : -m.whiteCpBefore) <= -200).map((m) => m.accuracy));
+
+    let punishChances = 0;
+    let punishHits = 0;
+    for (let idx = 1; idx < moves.length; idx++) {
+      const prev = moves[idx - 1];
+      const cur = moves[idx];
+      if (cur.color === sideColor && (prev.classification === 'blunder' || prev.classification === 'mistake')) {
+        punishChances++;
+        if (cur.classification === 'great' || cur.classification === 'best' || cur.classification === 'excellent') {
+          punishHits++;
+        }
+      }
+    }
+
+    const withTime = sideMoves.filter((m) => m.timeSpent !== null);
+    const longestThink = withTime.length
+      ? withTime.reduce((best, cur) => (cur.timeSpent > best.timeSpent ? cur : best), withTime[0])
+      : null;
+
+    return {
+      acpl,
+      perfElo,
+      phases: {
+        opening: { acc: opAcc, grade: accToGrade(opAcc) },
+        middlegame: { acc: midAcc, grade: accToGrade(midAcc) },
+        endgame: { acc: endAcc, grade: accToGrade(endAcc) }
+      },
+      capturesAcc: capAcc,
+      defenseAcc: defAcc,
+      punishChances,
+      punishHits,
+      punishRate: punishChances ? Math.round((punishHits / punishChances) * 100) : null,
+      longestThink: longestThink ? { moveNumber: longestThink.moveNumber, san: longestThink.san, sec: longestThink.timeSpent, classification: longestThink.classification } : null
+    };
+  };
+
+  const wStats = buildSideStats('w', game.whiteRating);
+  const bStats = buildSideStats('b', game.blackRating);
+
+  // Momentum & Swings from user's perspective
+  const userSign = game.userColor === 'w' ? 1 : -1;
+  let peakCp = 0;
+  let worstCp = 0;
+  let leadChanges = 0;
+  let prevLead = 0;
+  let biggestSwing = null;
+  for (const m of moves) {
+    const uCp = Math.max(-1200, Math.min(1200, m.whiteCpAfter * userSign));
+    if (uCp > peakCp) peakCp = uCp;
+    if (uCp < worstCp) worstCp = uCp;
+    const curLead = uCp >= 100 ? 1 : (uCp <= -100 ? -1 : 0);
+    if (curLead !== 0 && prevLead !== 0 && curLead !== prevLead) leadChanges++;
+    if (curLead !== 0) prevLead = curLead;
+
+    const swing = Math.abs(m.winWhiteAfter - m.winWhiteBefore);
+    if (!biggestSwing || swing > biggestSwing.swing) {
+      biggestSwing = { ply: m.ply, moveNumber: m.moveNumber, san: m.san, color: m.color, swing: Math.round(swing) };
+    }
+  }
 
   const userMoves = moves.filter((m) => m.color === game.userColor);
   const keyMoments = userMoves
-    .filter((m) => m.classification === 'blunder' || m.classification === 'mistake' || (m.classification === 'inaccuracy' && m.winDrop >= 10))
+    .filter((m) => m.classification === 'blunder' || m.classification === 'mistake' || m.classification === 'miss' || (m.classification === 'inaccuracy' && m.winDrop >= 10))
     .sort((a, b) => b.winDrop - a.winDrop)
     .slice(0, 8)
     .sort((a, b) => a.ply - b.ply);
@@ -934,7 +1064,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
   const mySpent = userMoves.map((m) => m.timeSpent).filter((v) => v !== null);
   const endClock = myClocks.length ? myClocks[myClocks.length - 1] : null;
   const rushedMistakes = userMoves.filter(
-    (m) => (m.classification === 'mistake' || m.classification === 'blunder') && m.timeSpent !== null && m.timeSpent <= 10
+    (m) => (m.classification === 'mistake' || m.classification === 'blunder' || m.classification === 'miss') && m.timeSpent !== null && m.timeSpent <= 10
   ).length;
   const avgMoveTime = mySpent.length ? mySpent.reduce((a, b) => a + b, 0) / mySpent.length : null;
 
@@ -947,6 +1077,16 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     whiteAccuracy,
     blackAccuracy,
     counts,
+    advanced: {
+      w: wStats,
+      b: bStats,
+      my: game.userColor === 'w' ? wStats : bStats,
+      opp: game.userColor === 'w' ? bStats : wStats,
+      peakCp,
+      worstCp,
+      leadChanges,
+      biggestSwing
+    },
     walkthroughMoments,
     myTagCounts,
     timeStats: { baseSec, endClock, avgMoveTime, rushedMistakes },

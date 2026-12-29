@@ -52,7 +52,7 @@ const state = {
   flipped: false,
   selectedSquare: null,
   hintSquare: null,
-  activeTab: 'moves',
+  activeTab: 'stats',
   voiceEnabled: true,
   visualsEnabled: true,
   visualBeatPhase: 'beat2',
@@ -142,10 +142,19 @@ const el = {
   gameMeta: document.getElementById('gameMeta'),
   whiteAccLabel: document.getElementById('whiteAccLabel'),
   whiteAccVal: document.getElementById('whiteAccVal'),
+  whiteEloVal: document.getElementById('whiteEloVal'),
   whiteCounts: document.getElementById('whiteCounts'),
   blackAccLabel: document.getElementById('blackAccLabel'),
   blackAccVal: document.getElementById('blackAccVal'),
+  blackEloVal: document.getElementById('blackEloVal'),
   blackCounts: document.getElementById('blackCounts'),
+
+  openingTag: document.getElementById('openingTag'),
+  moveScoreboard: document.getElementById('moveScoreboard'),
+  advancedRatingsGrid: document.getElementById('advancedRatingsGrid'),
+  tacticalMetricsGrid: document.getElementById('tacticalMetricsGrid'),
+  longestThinkTag: document.getElementById('longestThinkTag'),
+  timeChart: document.getElementById('timeChart'),
 
   calicoAvatar: document.getElementById('calicoAvatar'),
   voiceEq: document.getElementById('voiceEq'),
@@ -155,6 +164,7 @@ const el = {
   turnOwnerTag: document.getElementById('turnOwnerTag'),
   moveTimeTag: document.getElementById('moveTimeTag'),
   moveNoteTitle: document.getElementById('moveNoteTitle'),
+  btnShowWhy: document.getElementById('btnShowWhy'),
   moveSpeakTipBtn: document.getElementById('moveSpeakTipBtn'),
   moveWhatHappened: document.getElementById('moveWhatHappened'),
   moveAdviceBody: document.getElementById('moveAdviceBody'),
@@ -944,11 +954,13 @@ function renderSummary() {
 
   el.whiteAccLabel.textContent = `${g.whiteUser} (White)`;
   el.whiteAccVal.textContent = `${a.whiteAccuracy}%`;
-  el.whiteCounts.textContent = `${a.counts.w.blunder} blunders • ${a.counts.w.mistake} mistakes • ${a.counts.w.inaccuracy} slips`;
+  if (el.whiteEloVal) el.whiteEloVal.textContent = `Rating ${a.advanced.w.perfElo}`;
+  el.whiteCounts.textContent = `ACPL ${a.advanced.w.acpl} • ${a.counts.w.blunder} blunders • ${a.counts.w.miss} misses • ${a.counts.w.mistake} mistakes`;
 
   el.blackAccLabel.textContent = `${g.blackUser} (Black)`;
   el.blackAccVal.textContent = `${a.blackAccuracy}%`;
-  el.blackCounts.textContent = `${a.counts.b.blunder} blunders • ${a.counts.b.mistake} mistakes • ${a.counts.b.inaccuracy} slips`;
+  if (el.blackEloVal) el.blackEloVal.textContent = `Rating ${a.advanced.b.perfElo}`;
+  el.blackCounts.textContent = `ACPL ${a.advanced.b.acpl} • ${a.counts.b.blunder} blunders • ${a.counts.b.miss} misses • ${a.counts.b.mistake} mistakes`;
 
   if (g.url) {
     el.chessComLink.href = g.url;
@@ -956,6 +968,156 @@ function renderSummary() {
   } else {
     el.chessComLink.classList.add('hidden');
   }
+
+  renderAdvancedStats();
+}
+
+function gradeClass(grade) {
+  if (!grade || grade === '—') return 'grade-C';
+  if (grade.startsWith('A')) return 'grade-A';
+  if (grade.startsWith('B')) return 'grade-B';
+  if (grade.startsWith('C')) return 'grade-C';
+  return 'grade-D';
+}
+
+function renderAdvancedStats() {
+  const a = state.analysis;
+  if (!a || !a.advanced) return;
+  const g = a.game;
+
+  if (el.openingTag) {
+    el.openingTag.textContent = g.openingName ? `📖 ${g.openingName}` : '';
+  }
+
+  // 1. Chess.com-style Move Classification Scoreboard
+  const rows = [
+    { key: 'great', label: 'Great', icon: '!', bg: '#38bdf8', fg: '#061522' },
+    { key: 'best', label: 'Best', icon: '★', bg: '#22c55e', fg: '#052010' },
+    { key: 'excellent', label: 'Excellent', icon: '✓', bg: '#10b981', fg: '#052010' },
+    { key: 'book', label: 'Book', icon: '📖', bg: '#d99b4e', fg: '#1d1205' },
+    { key: 'inaccuracy', label: 'Inaccuracy', icon: '?!', bg: '#f5b942', fg: '#1d1404' },
+    { key: 'mistake', label: 'Mistake', icon: '?', bg: '#f97316', fg: '#1c0b02' },
+    { key: 'miss', label: 'Miss', icon: '✕', bg: '#f43f5e', fg: '#fff' },
+    { key: 'blunder', label: 'Blunder', icon: '??', bg: '#ef4444', fg: '#fff' }
+  ];
+
+  el.moveScoreboard.innerHTML =
+    `<div class="sb-row sb-head"><span>Category</span><span class="sb-num">${g.whiteUser.slice(0, 8)}</span><span></span><span class="sb-num">${g.blackUser.slice(0, 8)}</span></div>` +
+    rows.map((r) => `
+      <div class="sb-row">
+        <span>${r.label}</span>
+        <span class="sb-num" style="color:${r.bg}">${a.counts.w[r.key] ?? 0}</span>
+        <span class="sb-icon" style="background:${r.bg};color:${r.fg}">${r.icon}</span>
+        <span class="sb-num" style="color:${r.bg}">${a.counts.b[r.key] ?? 0}</span>
+      </div>
+    `).join('');
+
+  // 2. Unlocked Advanced Stats (Opening, Tactics, Strategy, Endgame) for BOTH sides
+  const w = a.advanced.w;
+  const b = a.advanced.b;
+  const tacW = w.capturesAcc ?? w.phases.middlegame.acc;
+  const tacB = b.capturesAcc ?? b.phases.middlegame.acc;
+  const toGr = (v) => (v == null ? '—' : v >= 93 ? 'A+' : v >= 87 ? 'A' : v >= 81 ? 'B+' : v >= 75 ? 'B' : v >= 68 ? 'C+' : v >= 60 ? 'C' : v >= 50 ? 'D' : 'F');
+
+  const phaseRows = [
+    { name: 'Opening', wAcc: w.phases.opening.acc, wGr: w.phases.opening.grade, bAcc: b.phases.opening.acc, bGr: b.phases.opening.grade },
+    { name: 'Tactics', wAcc: tacW, wGr: toGr(tacW), bAcc: tacB, bGr: toGr(tacB) },
+    { name: 'Strategy', wAcc: w.phases.middlegame.acc, wGr: w.phases.middlegame.grade, bAcc: b.phases.middlegame.acc, bGr: b.phases.middlegame.grade },
+    { name: 'Endgame', wAcc: w.phases.endgame.acc, wGr: w.phases.endgame.grade, bAcc: b.phases.endgame.acc, bGr: b.phases.endgame.grade }
+  ];
+
+  el.advancedRatingsGrid.innerHTML = phaseRows.map((p) => `
+    <div class="adv-phase-row">
+      <span class="adv-phase-name">${p.name}</span>
+      <div class="grade-cell">
+        <span class="muted" style="font-size:0.75rem">${p.wAcc != null ? p.wAcc + '%' : 'N/A'}</span>
+        <span class="grade-badge ${gradeClass(p.wGr)}">${p.wGr}</span>
+      </div>
+      <div class="grade-cell">
+        <span class="muted" style="font-size:0.75rem">${p.bAcc != null ? p.bAcc + '%' : 'N/A'}</span>
+        <span class="grade-badge ${gradeClass(p.bGr)}">${p.bGr}</span>
+      </div>
+    </div>
+  `).join('');
+
+  // 3. Precision, Momentum & Tactical Radar
+  const my = a.advanced.my;
+  const swing = a.advanced.biggestSwing;
+  el.tacticalMetricsGrid.innerHTML = `
+    <div class="metric-box">
+      <div class="metric-label">Your Game Rating</div>
+      <div class="metric-val" style="color:var(--gold-bright)">${my.perfElo} Elo</div>
+      <div class="metric-sub">Avg Centipawn Loss: ${my.acpl} cp</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Blunder Punish Rate</div>
+      <div class="metric-val">${my.punishRate != null ? my.punishRate + '%' : '—'}</div>
+      <div class="metric-sub">${my.punishHits} / ${my.punishChances} opponent slips punished</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Peak / Worst Position</div>
+      <div class="metric-val">+${(a.advanced.peakCp / 100).toFixed(1)} / ${(a.advanced.worstCp / 100).toFixed(1)}</div>
+      <div class="metric-sub">${a.advanced.leadChanges} lead change${a.advanced.leadChanges === 1 ? '' : 's'}</div>
+    </div>
+    <div class="metric-box clickable" id="jumpSwingBox" title="Click to jump to the biggest turning point">
+      <div class="metric-label">Biggest Swing Move ↗</div>
+      <div class="metric-val">${swing ? `Move ${swing.moveNumber} (${swing.san})` : '—'}</div>
+      <div class="metric-sub">${swing ? `${swing.swing}% win-chance swing` : ''}</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Defense Under Pressure</div>
+      <div class="metric-val">${my.defenseAcc != null ? my.defenseAcc + '%' : 'Clean'}</div>
+      <div class="metric-sub">Accuracy when down ≥ 2.0 pawns</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Clock Discipline</div>
+      <div class="metric-val">${a.timeStats.avgMoveTime != null ? formatSpent(a.timeStats.avgMoveTime) + '/mv' : '—'}</div>
+      <div class="metric-sub">${a.timeStats.rushedMistakes} rushed mistake(s) under 10s</div>
+    </div>
+  `;
+
+  document.getElementById('jumpSwingBox')?.addEventListener('click', () => {
+    if (swing) jumpToPly(swing.ply);
+  });
+
+  if (el.longestThinkTag && my.longestThink) {
+    el.longestThinkTag.textContent = `Longest think: Move ${my.longestThink.moveNumber} (${my.longestThink.san}) • ${formatSpent(my.longestThink.sec)}`;
+  }
+
+  renderTimeChart();
+}
+
+function renderTimeChart() {
+  const canvas = el.timeChart;
+  if (!canvas || !state.analysis) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const myMoves = state.analysis.moves.filter((m) => m.color === state.analysis.game.userColor);
+  const maxSec = Math.max(15, ...myMoves.map((m) => m.timeSpent || 0));
+  const barW = Math.max(3, (w - 16) / Math.max(1, myMoves.length) - 2);
+
+  const colorMap = {
+    book: '#d99b4e',
+    great: '#38bdf8',
+    best: '#22c55e',
+    excellent: '#10b981',
+    good: '#4cc9f0',
+    inaccuracy: '#f5b942',
+    mistake: '#f97316',
+    miss: '#f43f5e',
+    blunder: '#ef4444'
+  };
+
+  myMoves.forEach((m, i) => {
+    const sec = m.timeSpent || 0;
+    const bh = Math.max(4, (sec / maxSec) * (h - 14));
+    const x = 8 + i * ((w - 16) / Math.max(1, myMoves.length));
+    ctx.fillStyle = colorMap[m.classification] || '#94a3b8';
+    ctx.fillRect(x, h - bh - 4, barW, bh);
+  });
 }
 
 function renderCurrentMoveNote() {
@@ -983,6 +1145,49 @@ function renderCurrentMoveNote() {
   el.moveTimeTag.textContent = m.timeSpent !== null ? `⏱ ${formatSpent(m.timeSpent)}` : '';
   el.moveWhatHappened.textContent = m.coach.whatHappened || m.coach.body;
   el.moveAdviceBody.textContent = m.coach.advice || m.coach.body;
+
+  // Show 1-click "▶ Show Why" animated preview on slips/mistakes/misses/blunders!
+  const isSlip = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(m.classification);
+  const hasPreviewLine = isSlip && ((m.pvAfterPlayed && m.pvAfterPlayed.length >= 2) || (m.pvBest && m.pvBest.length >= 2));
+  el.btnShowWhy?.classList.toggle('hidden', !hasPreviewLine);
+}
+
+let showWhyRunning = false;
+async function playShowWhyPreview() {
+  if (!state.analysis || state.ply === 0 || showWhyRunning) return;
+  const m = state.analysis.moves[state.ply - 1];
+  if (!m) return;
+  const useBest = m.pvBest && m.pvBest.length >= 2;
+  const steps = useBest ? pvToSanList(m.fenBefore, m.pvBest, 4) : pvToSanList(m.fenAfter, m.pvAfterPlayed, 4);
+  if (!steps.length) return;
+
+  showWhyRunning = true;
+  el.btnShowWhy.textContent = 'Playing...';
+  el.btnShowWhy.disabled = true;
+
+  let prevFen = useBest ? m.fenBefore : m.fenAfter;
+  state.customBoardFen = prevFen;
+  renderBoard();
+  await new Promise((r) => setTimeout(r, 400));
+
+  for (const s of steps) {
+    const c = new Chess(prevFen);
+    const mv = c.move({ from: s.from, to: s.to, promotion: s.uci[4] });
+    state.customBoardFen = s.fen;
+    renderBoard(mv ? {
+      slides: [{ from: mv.from, to: mv.to, pieceKey: `${mv.color}${mv.piece}` }],
+      ghost: mv.captured ? { sq: mv.to, pieceKey: `${mv.color === 'w' ? 'b' : 'w'}${mv.captured}` } : null
+    } : null);
+    prevFen = s.fen;
+    await new Promise((r) => setTimeout(r, 950));
+  }
+
+  await new Promise((r) => setTimeout(r, 600));
+  state.customBoardFen = null;
+  renderBoard();
+  el.btnShowWhy.textContent = '▶ Show Why';
+  el.btnShowWhy.disabled = false;
+  showWhyRunning = false;
 }
 
 function renderMoveList() {
@@ -1560,6 +1765,18 @@ function bindEvents() {
       const introClip = state.currentGame.outcome === 'win' ? 'intro_win' : (state.currentGame.outcome === 'loss' ? 'intro_loss' : 'intro_draw');
       playCalicoClip(introClip, { force: true });
     }
+  });
+
+  el.btnShowWhy?.addEventListener('click', playShowWhyPreview);
+
+  el.timeChart?.addEventListener('click', (e) => {
+    if (!state.analysis) return;
+    const myMoves = state.analysis.moves.filter((m) => m.color === state.analysis.game.userColor);
+    if (!myMoves.length) return;
+    const rect = el.timeChart.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+    const chosen = myMoves[Math.floor(frac * myMoves.length)];
+    if (chosen) jumpToPly(chosen.ply);
   });
 
   el.moveSpeakTipBtn.addEventListener('click', () => {

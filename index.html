@@ -184,12 +184,18 @@
         <div class="accuracy-grid">
           <div class="acc-box">
             <span class="acc-label" id="whiteAccLabel">White Accuracy</span>
-            <span class="acc-value" id="whiteAccVal">—</span>
+            <div class="acc-val-row">
+              <span class="acc-value" id="whiteAccVal">—</span>
+              <span class="elo-pill elo-white" id="whiteEloVal" title="Estimated Game Rating">Elo —</span>
+            </div>
             <span class="acc-counts" id="whiteCounts"></span>
           </div>
           <div class="acc-box">
             <span class="acc-label" id="blackAccLabel">Black Accuracy</span>
-            <span class="acc-value" id="blackAccVal">—</span>
+            <div class="acc-val-row">
+              <span class="acc-value" id="blackAccVal">—</span>
+              <span class="elo-pill elo-black" id="blackEloVal" title="Estimated Game Rating">Elo —</span>
+            </div>
             <span class="acc-counts" id="blackCounts"></span>
           </div>
         </div>
@@ -210,9 +216,12 @@
             </div>
             <h3 id="moveNoteTitle">Starting Position</h3>
           </div>
-          <button id="moveSpeakTipBtn" class="btn btn-ghost btn-sm speak-tip-btn" title="Hear Captain Calico's advice for this turn">
-            🔊 Hear Advice
-          </button>
+          <div class="turn-coach-btns">
+            <button id="btnShowWhy" class="btn btn-ghost btn-sm hidden" title="Animate Stockfish's 3-move follow-up right on the board">▶ Show Why</button>
+            <button id="moveSpeakTipBtn" class="btn btn-ghost btn-sm speak-tip-btn" title="Hear Captain Calico's advice for this turn">
+              🔊 Hear Advice
+            </button>
+          </div>
         </div>
 
         <div class="advice-blocks">
@@ -228,15 +237,50 @@
       </div>
 
       <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="moves" role="tab" aria-selected="true">Turn-by-Turn Log</button>
-        <button class="tab" data-tab="walkthrough" role="tab" aria-selected="false">Turning Points</button>
-        <button class="tab" data-tab="practice" role="tab" aria-selected="false">Practice Drills</button>
-        <button class="tab" data-tab="plan" role="tab" aria-selected="false">3 Habits &amp; Plan</button>
+        <button class="tab active" data-tab="stats" role="tab" aria-selected="true">📊 Adv. Stats</button>
+        <button class="tab" data-tab="moves" role="tab" aria-selected="false">Turn Log</button>
+        <button class="tab" data-tab="walkthrough" role="tab" aria-selected="false">Turning Pts</button>
+        <button class="tab" data-tab="practice" role="tab" aria-selected="false">Drills</button>
+        <button class="tab" data-tab="plan" role="tab" aria-selected="false">3 Habits</button>
         <button class="tab" data-tab="games" role="tab" aria-selected="false">All Games</button>
       </nav>
 
-      <!-- Tab 1 (Default): Clean Turn-by-Turn Move Log -->
-      <div class="tab-pane active" id="tab-moves" role="tabpanel">
+      <!-- Tab 1 (Default): Chess.com-Killer Unlocked Advanced Stats -->
+      <div class="tab-pane active" id="tab-stats" role="tabpanel">
+        <div class="adv-card">
+          <div class="adv-section-title">
+            <span>Move Classification Breakdown</span>
+            <span id="openingTag" class="opening-pill"></span>
+          </div>
+          <div id="moveScoreboard" class="scoreboard-grid"></div>
+        </div>
+
+        <div class="adv-card">
+          <div class="adv-section-title">
+            <span>Advanced Stats — Unlocked for Both Sides</span>
+            <span class="muted" style="font-size:0.74rem">Opening • Tactics • Strategy • Endgame</span>
+          </div>
+          <div id="advancedRatingsGrid" class="adv-ratings-grid"></div>
+        </div>
+
+        <div class="adv-card">
+          <div class="adv-section-title">
+            <span>Precision, Momentum &amp; Tactical Radar</span>
+          </div>
+          <div id="tacticalMetricsGrid" class="metrics-grid"></div>
+        </div>
+
+        <div class="adv-card">
+          <div class="adv-section-title">
+            <span>Time Spent Per Move (Color-Coded by Move Quality)</span>
+            <span id="longestThinkTag" class="muted" style="font-size:0.74rem"></span>
+          </div>
+          <canvas id="timeChart" width="560" height="92"></canvas>
+        </div>
+      </div>
+
+      <!-- Tab 2: Clean Turn-by-Turn Move Log -->
+      <div class="tab-pane" id="tab-moves" role="tabpanel">
         <div class="movelist-wrap" id="moveListWrap">
           <p class="muted pad">Waiting for Stockfish 19 analysis...</p>
         </div>
