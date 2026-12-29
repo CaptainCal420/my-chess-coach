@@ -239,6 +239,7 @@
 
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="stats" role="tab" aria-selected="true">📊 Adv. Stats</button>
+        <button class="tab" data-tab="fairplay" role="tab" aria-selected="false">🕵️ Fair Play</button>
         <button class="tab" data-tab="moves" role="tab" aria-selected="false">Turn Log</button>
         <button class="tab" data-tab="walkthrough" role="tab" aria-selected="false">Turning Pts</button>
         <button class="tab" data-tab="practice" role="tab" aria-selected="false">Drills</button>
@@ -280,7 +281,43 @@
         </div>
       </div>
 
-      <!-- Tab 2: Clean Turn-by-Turn Move Log -->
+      <!-- Tab 2: Fair Play / Engine Switch-On Detector -->
+      <div class="tab-pane" id="tab-fairplay" role="tabpanel">
+        <div class="adv-card fp-hero-card">
+          <div class="fp-header">
+            <div>
+              <div class="adv-section-title" style="margin-bottom:4px">Opponent Fair-Play Check</div>
+              <h3 id="fpVerdict" style="margin:0;font-size:1.05rem">Analyzing opponent patterns...</h3>
+              <p id="fpSummary" class="muted" style="margin:4px 0 0;font-size:0.84rem"></p>
+            </div>
+            <div class="fp-gauge" id="fpGauge">
+              <span class="fp-score-num" id="fpScoreNum">—</span>
+              <span class="fp-score-sub">/ 100</span>
+            </div>
+          </div>
+
+          <div class="fp-meter-track">
+            <div class="fp-meter-fill" id="fpMeterFill" style="width:0%"></div>
+          </div>
+
+          <div class="fp-actions">
+            <a id="fpProfileLink" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">Inspect Opponent on Chess.com ↗</a>
+            <span class="muted" style="font-size:0.72rem">Statistical indicator only — never 100% proof from 1 game.</span>
+          </div>
+        </div>
+
+        <div id="fpSwitchCard" class="adv-card hidden"></div>
+
+        <div class="adv-card">
+          <div class="adv-section-title">
+            <span>Detected Fair-Play Signals</span>
+            <span id="fpSignalMeta" class="muted" style="font-size:0.74rem"></span>
+          </div>
+          <div id="fpSignalsList" class="fp-signals-list"></div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Clean Turn-by-Turn Move Log -->
       <div class="tab-pane" id="tab-moves" role="tabpanel">
         <div class="movelist-wrap" id="moveListWrap">
           <p class="muted pad">Waiting for Stockfish 19 analysis...</p>

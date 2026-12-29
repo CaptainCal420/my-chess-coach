@@ -1251,8 +1251,8 @@ body {
 /* Tabs */
 .tabs {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
   background: var(--surface);
   padding: 5px;
   border-radius: 11px;
@@ -1479,6 +1479,110 @@ body {
   border-radius: 7px;
   background: var(--surface-inner);
   cursor: pointer;
+}
+
+/* Fair Play Tab */
+.fp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fp-gauge {
+  min-width: 78px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-inner);
+  border: 1.5px solid var(--border);
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.fp-score-num {
+  font-size: 1.45rem;
+  font-weight: 900;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.fp-score-sub {
+  font-size: 0.72rem;
+  color: var(--muted);
+  display: block;
+}
+
+.fp-gauge.tier-low { border-color: #22c55e; color: #86efac; }
+.fp-gauge.tier-mild { border-color: #38bdf8; color: #7dd3fc; }
+.fp-gauge.tier-med { border-color: #f59e0b; color: #fde047; }
+.fp-gauge.tier-high { border-color: #ef4444; color: #fca5a5; }
+
+.fp-meter-track {
+  margin: 12px 0 10px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--surface-inner);
+  overflow: hidden;
+}
+
+.fp-meter-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.35s ease;
+}
+
+.fp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fp-switch-grid {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.fp-switch-box {
+  background: var(--surface-inner);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 9px 11px;
+}
+
+.fp-signals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fp-signal {
+  background: var(--surface-inner);
+  border: 1px solid var(--border-subtle);
+  border-left: 3.5px solid #22c55e;
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+
+.fp-signal.level-med { border-left-color: #f59e0b; }
+.fp-signal.level-high { border-left-color: #ef4444; background: rgba(239, 68, 68, 0.08); }
+.fp-signal.clickable { cursor: pointer; }
+.fp-signal.clickable:hover { border-color: var(--gold); }
+
+.fp-signal strong {
+  display: block;
+  font-size: 0.86rem;
+  color: #f8fafc;
+  margin-bottom: 2px;
+}
+
+.fp-signal p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
 }
 
 .tab {

@@ -157,6 +157,16 @@ const el = {
   longestThinkTag: document.getElementById('longestThinkTag'),
   timeChart: document.getElementById('timeChart'),
 
+  fpVerdict: document.getElementById('fpVerdict'),
+  fpSummary: document.getElementById('fpSummary'),
+  fpGauge: document.getElementById('fpGauge'),
+  fpScoreNum: document.getElementById('fpScoreNum'),
+  fpMeterFill: document.getElementById('fpMeterFill'),
+  fpProfileLink: document.getElementById('fpProfileLink'),
+  fpSwitchCard: document.getElementById('fpSwitchCard'),
+  fpSignalMeta: document.getElementById('fpSignalMeta'),
+  fpSignalsList: document.getElementById('fpSignalsList'),
+
   calicoAvatar: document.getElementById('calicoAvatar'),
   voiceEq: document.getElementById('voiceEq'),
   blockOnBoard: document.getElementById('blockOnBoard'),
@@ -979,6 +989,75 @@ function renderSummary() {
   }
 
   renderAdvancedStats();
+  renderFairPlayTab();
+}
+
+function renderFairPlayTab() {
+  const a = state.analysis;
+  if (!a || !a.fairPlay || !el.fpVerdict) return;
+  const fp = a.fairPlay;
+  const g = a.game;
+
+  el.fpVerdict.textContent = fp.verdict;
+  el.fpSummary.textContent = fp.summary;
+  el.fpScoreNum.textContent = String(fp.score);
+  el.fpGauge.className = `fp-gauge tier-${fp.tier}`;
+
+  const fillColors = {
+    low: 'linear-gradient(90deg, #22c55e, #10b981)',
+    mild: 'linear-gradient(90deg, #38bdf8, #0ea5e9)',
+    med: 'linear-gradient(90deg, #f59e0b, #f97316)',
+    high: 'linear-gradient(90deg, #f97316, #ef4444)'
+  };
+  el.fpMeterFill.style.width = `${Math.max(4, fp.score)}%`;
+  el.fpMeterFill.style.background = fillColors[fp.tier] || fillColors.low;
+
+  if (el.fpProfileLink) {
+    el.fpProfileLink.href = `https://www.chess.com/member/${encodeURIComponent(g.opponent)}`;
+  }
+
+  if (el.fpSignalMeta) {
+    el.fpSignalMeta.textContent = `${g.opponent} (${g.opponentRating || '?'}) • ${fp.engineMatchPct}% #1 match`;
+  }
+
+  // Highlight "Switch-On" Split Comparison if detected
+  if (fp.switchOn && fp.switchOn.jump >= 14) {
+    const sw = fp.switchOn;
+    el.fpSwitchCard.classList.remove('hidden');
+    el.fpSwitchCard.innerHTML = `
+      <div class="adv-section-title">
+        <span>⚡ Opening vs. Mid-Game Surge Detected</span>
+        <button class="btn btn-ghost btn-sm" id="jumpSwitchMoveBtn">Jump to Move ${sw.moveNumber} (${sw.san}) ↗</button>
+      </div>
+      <div class="fp-switch-grid">
+        <div class="fp-switch-box">
+          <div class="metric-label">Before Move ${sw.moveNumber}</div>
+          <div class="metric-val" style="color:#fca5a5">${sw.accBefore}%</div>
+          <div class="metric-sub">Avg CP Loss: ${sw.acplBefore}</div>
+        </div>
+        <div style="font-size:1.25rem;font-weight:900;color:var(--gold-bright)">→ +${sw.jump}% →</div>
+        <div class="fp-switch-box">
+          <div class="metric-label">Move ${sw.moveNumber}+ (${sw.afterCount} moves)</div>
+          <div class="metric-val" style="color:#86efac">${sw.accAfter}%</div>
+          <div class="metric-sub">ACPL ${sw.acplAfter} • ${sw.topAfterPct}% #1 match</div>
+        </div>
+      </div>
+    `;
+    document.getElementById('jumpSwitchMoveBtn')?.addEventListener('click', () => jumpToPly(sw.ply));
+  } else {
+    el.fpSwitchCard.classList.add('hidden');
+  }
+
+  el.fpSignalsList.innerHTML = (fp.signals || []).map((s, idx) => `
+    <div class="fp-signal level-${s.level}${s.ply ? ' clickable' : ''}" ${s.ply ? `data-ply="${s.ply}" title="Click to jump to this move"` : ''}>
+      <strong>${s.title}${s.ply ? ' ↗' : ''}</strong>
+      <p>${s.detail}</p>
+    </div>
+  `).join('');
+
+  el.fpSignalsList.querySelectorAll('.fp-signal.clickable').forEach((node) => {
+    node.addEventListener('click', () => jumpToPly(Number(node.dataset.ply)));
+  });
 }
 
 function gradeClass(grade) {

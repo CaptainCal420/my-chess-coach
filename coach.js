@@ -1263,6 +1263,9 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
   const wStats = buildSideStats('w', game.whiteRating);
   const bStats = buildSideStats('b', game.blackRating);
 
+  // Fair Play Statistical Analyzer for Opponent (Switch-On Surge, #1 Engine Match, Metronome Clock, God-Mode Streak)
+  const fairPlay = computeFairPlayAnalysis(moves, game, game.userColor === 'w' ? bStats : wStats);
+
   // Momentum & Swings from user's perspective
   const userSign = game.userColor === 'w' ? 1 : -1;
   let peakCp = 0;
@@ -1329,6 +1332,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
       leadChanges,
       biggestSwing
     },
+    fairPlay,
     walkthroughMoments,
     myTagCounts,
     timeStats: { baseSec, endClock, avgMoveTime, rushedMistakes },
@@ -1430,6 +1434,247 @@ function buildStrengths(userMoves, myCounts) {
     list.push(`Good discipline getting castled by move ${castled.moveNumber}.`);
   }
   return list;
+}
+
+/**
+ * Compute statistical Fair Play indicators for the opponent:
+ * 1) "Engine Switch-On" Surge (bad early play -> sudden 92%+ Stockfish-god play)
+ * 2) Non-Trivial Engine #1 Move Match Rate
+ * 3) Robotic / Metronome Clock Timing (low time variance across trivial & complex turns)
+ * 4) Rating-vs-Performance Elo Gap
+ * 5) Longest "God-Mode" Streak (consecutive Best/Great/Excellent moves)
+ */
+function computeFairPlayAnalysis(moves, game, oppStats) {
+  const oppColor = game.userColor === 'w' ? 'b' : 'w';
+  const oppMoves = moves.filter((m) => m.color === oppColor);
+  const oppRating = Number(game.opponentRating) || 800;
+  const n = oppMoves.length;
+
+  if (n < 8) {
+    return {
+      score: 0,
+      verdict: 'Too Short to Evaluate',
+      tier: 'low',
+      summary: 'Games under 8 moves do not have enough statistical data for a reliable fair-play check.',
+      signals: [],
+      switchOn: null,
+      godStreak: null,
+      engineMatchPct: 0,
+      nonTrivialCount: 0,
+      metronomeCv: null
+    };
+  }
+
+  const avg = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+
+  // 1. Non-trivial Engine #1 Match Rate (exclude book moves <= move 4 and obvious recaptures)
+  const nonTrivial = oppMoves.filter((m) => {
+    if (m.moveNumber <= 4 && m.classification === 'book') return false;
+    if (m.san.includes('#')) return false;
+    return true;
+  });
+  const top1Hits = nonTrivial.filter((m) => m.bestUci && m.uci === m.bestUci).length;
+  const engineMatchPct = nonTrivial.length ? Math.round((top1Hits / nonTrivial.length) * 100) : 0;
+
+  // 2. "Engine Switch-On" Surge Detector: scan every split k (min 5 moves before, min 6 moves after)
+  let bestSwitch = null;
+  if (n >= 12) {
+    for (let k = 4; k <= n - 6; k++) {
+      const before = oppMoves.slice(0, k);
+      const after = oppMoves.slice(k);
+      const accBefore = avg(before.map((m) => m.accuracy));
+      const accAfter = avg(after.map((m) => m.accuracy));
+      const acplBefore = avg(before.map((m) => m.cpLoss));
+      const acplAfter = avg(after.map((m) => m.cpLoss));
+      const topAfter = Math.round((after.filter((m) => m.bestUci && m.uci === m.bestUci).length / after.length) * 100);
+      const jump = accAfter - accBefore;
+
+      // Look for bad/mediocre opening (accBefore <= 78) followed by sudden god-mode (accAfter >= 89, jump >= 16)
+      if (accAfter >= 86 && jump >= 14) {
+        const scoreMetric = jump + (accAfter - 85) * 1.4 + (topAfter >= 60 ? 8 : 0);
+        if (!bestSwitch || scoreMetric > bestSwitch._metric) {
+          const triggerMove = after[0];
+          const pauseSec = triggerMove.timeSpent;
+          bestSwitch = {
+            _metric: scoreMetric,
+            moveNumber: triggerMove.moveNumber,
+            ply: triggerMove.ply,
+            san: triggerMove.san,
+            accBefore: Math.round(accBefore * 10) / 10,
+            accAfter: Math.round(accAfter * 10) / 10,
+            acplBefore: Math.round(acplBefore),
+            acplAfter: Math.round(acplAfter),
+            jump: Math.round(jump * 10) / 10,
+            afterCount: after.length,
+            topAfterPct: topAfter,
+            pauseSec
+          };
+        }
+      }
+    }
+  }
+
+  // 3. Longest "God-Mode" Streak (consecutive Best / Great / Excellent moves after move 4)
+  let curStreak = 0;
+  let curStart = null;
+  let godStreak = { length: 0, startMove: 0, startPly: 0, endMove: 0 };
+  for (const m of oppMoves) {
+    if (m.moveNumber > 3 && (m.classification === 'best' || m.classification === 'great' || m.classification === 'excellent')) {
+      if (curStreak === 0) curStart = m;
+      curStreak++;
+      if (curStreak > godStreak.length) {
+        godStreak = {
+          length: curStreak,
+          startMove: curStart.moveNumber,
+          startPly: curStart.ply,
+          endMove: m.moveNumber
+        };
+      }
+    } else {
+      curStreak = 0;
+      curStart = null;
+    }
+  }
+
+  // 4. Clock Metronome Check (Coefficient of Variation on moves >= 4)
+  const timedMoves = oppMoves.filter((m) => m.moveNumber >= 4 && m.timeSpent !== null && m.timeSpent >= 1);
+  let metronomeCv = null;
+  let meanTime = null;
+  let tightBandPct = 0;
+  if (timedMoves.length >= 8) {
+    const times = timedMoves.map((m) => m.timeSpent);
+    meanTime = avg(times);
+    const variance = avg(times.map((t) => (t - meanTime) ** 2));
+    const std = Math.sqrt(variance);
+    metronomeCv = meanTime > 0 ? Math.round((std / meanTime) * 100) / 100 : null;
+    // Percentage of moves falling in a tight 3s..12s copy-paste window
+    const inBand = times.filter((t) => t >= 3 && t <= 12).length;
+    tightBandPct = Math.round((inBand / times.length) * 100);
+  }
+
+  // 5. Rating vs Performance Elo Gap
+  const eloGap = (oppStats?.perfElo || oppRating) - oppRating;
+
+  // --- Weighted Fair Play Suspicion Score (0..100) ---
+  let pts = 0;
+  const signals = [];
+
+  // Signal A: Switch-On Surge (up to 34 pts)
+  if (bestSwitch && bestSwitch.accBefore <= 80 && bestSwitch.accAfter >= 90 && bestSwitch.afterCount >= 7) {
+    const switchPts = Math.min(34, Math.round((bestSwitch.jump - 12) * 0.9 + (bestSwitch.accAfter - 89) * 2.2));
+    pts += Math.max(8, switchPts);
+    const pauseNote = bestSwitch.pauseSec && bestSwitch.pauseSec >= 18
+      ? ` (after a ${formatSpent(bestSwitch.pauseSec)} pause!)`
+      : '';
+    signals.push({
+      level: switchPts >= 22 ? 'high' : 'med',
+      title: `Sudden "Switch-On" Surge at Move ${bestSwitch.moveNumber}${pauseNote}`,
+      detail: `Before move ${bestSwitch.moveNumber}: ${bestSwitch.accBefore}% acc (ACPL ${bestSwitch.acplBefore}). From move ${bestSwitch.moveNumber} onward (${bestSwitch.afterCount} moves): ${bestSwitch.accAfter}% acc (ACPL ${bestSwitch.acplAfter}, ${bestSwitch.topAfterPct}% #1 engine match).`,
+      ply: bestSwitch.ply
+    });
+  } else {
+    signals.push({
+      level: 'low',
+      title: 'No Sudden Opening-to-God-Mode Surge',
+      detail: 'Opponent accuracy stayed relatively consistent across the game without a sharp mid-game jump.'
+    });
+  }
+
+  // Signal B: Engine #1 Match Rate (up to 28 pts — calibrated to opponent rating!)
+  const expectedMatch = Math.min(58, 30 + (oppRating / 100) * 1.4);
+  const matchExcess = engineMatchPct - expectedMatch;
+  if (nonTrivial.length >= 10 && matchExcess >= 16) {
+    const mPts = Math.min(28, Math.round(matchExcess * 0.95));
+    pts += mPts;
+    signals.push({
+      level: mPts >= 18 ? 'high' : 'med',
+      title: `High Stockfish #1 Match Rate (${engineMatchPct}%)`,
+      detail: `Matched Stockfish 19's exact top move on ${top1Hits} of ${nonTrivial.length} non-book moves (typical for ~${oppRating} Elo is ~${Math.round(expectedMatch)}%).`
+    });
+  } else {
+    signals.push({
+      level: 'low',
+      title: `Normal Engine #1 Match Rate (${engineMatchPct}%)`,
+      detail: `Matched Stockfish's top choice on ${top1Hits} of ${nonTrivial.length} moves — within normal human range for ~${oppRating} Elo.`
+    });
+  }
+
+  // Signal C: God-Mode Streak (up to 18 pts)
+  if (godStreak.length >= 10 && oppRating < 1500) {
+    const sPts = Math.min(18, (godStreak.length - 7) * 3);
+    pts += sPts;
+    signals.push({
+      level: godStreak.length >= 13 ? 'high' : 'med',
+      title: `${godStreak.length}-Move "God-Mode" Streak (Moves ${godStreak.startMove}–${godStreak.endMove})`,
+      detail: `Played ${godStreak.length} consecutive Best/Great/Excellent moves without a single inaccuracy.`,
+      ply: godStreak.startPly
+    });
+  } else {
+    signals.push({
+      level: 'low',
+      title: `Longest Clean Streak: ${godStreak.length} moves`,
+      detail: godStreak.length >= 6 ? `Solid ${godStreak.length}-move stretch (Moves ${godStreak.startMove}–${godStreak.endMove}), normal for a good run.` : 'No abnormal error-free streak detected.'
+    });
+  }
+
+  // Signal D: Clock Metronome Pattern (up to 14 pts)
+  if (metronomeCv !== null && metronomeCv <= 0.48 && meanTime >= 3.5 && meanTime <= 18 && tightBandPct >= 65) {
+    const cPts = metronomeCv <= 0.32 ? 14 : 9;
+    pts += cPts;
+    signals.push({
+      level: cPts >= 12 ? 'high' : 'med',
+      title: `Robotic / Metronome Clock Timing (CV ${metronomeCv})`,
+      detail: `${tightBandPct}% of moves took a uniform 3–12s (avg ${formatSpent(meanTime)}) — unusually steady timing across both simple and complex turns.`
+    });
+  } else if (metronomeCv !== null) {
+    signals.push({
+      level: 'low',
+      title: `Natural Human Clock Variance (CV ${metronomeCv})`,
+      detail: `Move times varied naturally (avg ${formatSpent(meanTime)}/move) — typical of human thinking.`
+    });
+  }
+
+  // Signal E: Rating vs Performance Elo Gap (up to 16 pts)
+  if (eloGap >= 700 && n >= 14) {
+    const gPts = Math.min(16, Math.round((eloGap - 550) / 45));
+    pts += gPts;
+    signals.push({
+      level: eloGap >= 1000 ? 'high' : 'med',
+      title: `Huge Rating Spike (+${eloGap} Elo above rating)`,
+      detail: `Rated ${oppRating}, but performed like a ${oppStats.perfElo} (ACPL ${oppStats.acpl}) over ${n} moves.`
+    });
+  }
+
+  const score = Math.max(0, Math.min(99, Math.round(pts)));
+  let verdict = 'Low — Looks Like Normal Human Play';
+  let tier = 'low';
+  if (score >= 72) {
+    verdict = 'High Suspicion — Strong Engine Signals';
+    tier = 'high';
+  } else if (score >= 46) {
+    verdict = 'Elevated — Suspicious Surge / Worth Checking Profile';
+    tier = 'med';
+  } else if (score >= 24) {
+    verdict = 'Mild — A Few Sharp Stretches, Likely Human';
+    tier = 'mild';
+  }
+
+  const summary = bestSwitch && bestSwitch.accBefore <= 80 && bestSwitch.accAfter >= 90
+    ? `${game.opponent} played at ${bestSwitch.accBefore}% early on, then suddenly jumped to ${bestSwitch.accAfter}% from Move ${bestSwitch.moveNumber} onward (+${bestSwitch.jump}% surge).`
+    : `${game.opponent} (${oppRating}) matched Stockfish's #1 move ${engineMatchPct}% of the time with an ACPL of ${oppStats?.acpl ?? '—'}.`;
+
+  return {
+    score,
+    verdict,
+    tier,
+    summary,
+    signals,
+    switchOn: bestSwitch,
+    godStreak,
+    engineMatchPct,
+    nonTrivialCount: nonTrivial.length,
+    metronomeCv
+  };
 }
 
 export function loadReviewHistory() {
