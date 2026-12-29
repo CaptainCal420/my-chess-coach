@@ -313,12 +313,24 @@
           </div>
 
           <div class="fp-actions">
-            <a id="fpProfileLink" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">Inspect Opponent on Chess.com ↗</a>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button id="btnScanOpponent" class="btn btn-primary btn-sm">🔍 Scan Last 20 Games</button>
+              <a id="fpProfileLink" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">Chess.com Profile ↗</a>
+            </div>
             <span class="muted" style="font-size:0.72rem">Statistical indicator only — never 100% proof from 1 game.</span>
           </div>
+          <div id="fpProfileScanResult" class="fp-scan-box hidden"></div>
         </div>
 
         <div id="fpSwitchCard" class="adv-card hidden"></div>
+
+        <div class="adv-card">
+          <div class="adv-section-title">
+            <span>Opponent Accuracy Timeline (Red Band = While Losing)</span>
+            <span class="muted" style="font-size:0.72rem">Bright Cyan Cap = Stockfish #1 Match • Click bar to jump</span>
+          </div>
+          <canvas id="fpChart" width="560" height="98"></canvas>
+        </div>
 
         <div class="adv-card">
           <div class="adv-section-title">

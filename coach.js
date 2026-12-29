@@ -1514,6 +1514,65 @@ function computeFairPlayAnalysis(moves, game, oppStats) {
     }
   }
 
+  // 2b. "Tilt-Toggle" Comeback Detector: find first moment opponent falls behind (<= -2.5 pawns) and measure their play AFTER falling behind!
+  let behindToggle = null;
+  let firstDeficitIdx = -1;
+  for (let i = 0; i < n; i++) {
+    const oppCp = (oppColor === 'w' ? oppMoves[i].whiteCpBefore : -oppMoves[i].whiteCpBefore);
+    if (oppCp <= -250) {
+      firstDeficitIdx = i;
+      break;
+    }
+  }
+  if (firstDeficitIdx >= 3 && n - firstDeficitIdx >= 6) {
+    const beforeDef = oppMoves.slice(0, firstDeficitIdx);
+    const afterDef = oppMoves.slice(firstDeficitIdx);
+    const accBefore = Math.round(avg(beforeDef.map((m) => m.accuracy)) * 10) / 10;
+    const accAfter = Math.round(avg(afterDef.map((m) => m.accuracy)) * 10) / 10;
+    const acplBefore = Math.round(avg(beforeDef.map((m) => m.cpLoss)));
+    const acplAfter = Math.round(avg(afterDef.map((m) => m.cpLoss)));
+    const topAfterPct = Math.round((afterDef.filter((m) => m.bestUci && m.uci === m.bestUci).length / afterDef.length) * 100);
+    const worstDefCp = Math.min(...afterDef.map((m) => (oppColor === 'w' ? m.whiteCpBefore : -m.whiteCpBefore)));
+    const triggerMove = afterDef[0];
+    behindToggle = {
+      moveNumber: triggerMove.moveNumber,
+      ply: triggerMove.ply,
+      san: triggerMove.san,
+      deficitPawns: Math.round((Math.abs(worstDefCp) / 100) * 10) / 10,
+      movesAfter: afterDef.length,
+      accBefore,
+      accAfter,
+      acplBefore,
+      acplAfter,
+      jump: Math.round((accAfter - accBefore) * 10) / 10,
+      topAfterPct,
+      pauseSec: triggerMove.timeSpent,
+      flagged: accAfter >= 89 && (accAfter - accBefore) >= 12 && acplAfter <= 38
+    };
+  }
+
+  // 2c. "Suck Early -> Endgame Master" Anomaly (Opening vs Endgame accuracy gap)
+  const opMoves = oppMoves.filter((m) => m.phase === 'opening');
+  const endMoves = oppMoves.filter((m) => m.phase === 'endgame');
+  let endgameMastery = null;
+  if (opMoves.length >= 4 && endMoves.length >= 6) {
+    const opAcc = Math.round(avg(opMoves.map((m) => m.accuracy)) * 10) / 10;
+    const endAcc = Math.round(avg(endMoves.map((m) => m.accuracy)) * 10) / 10;
+    const endAcpl = Math.round(avg(endMoves.map((m) => m.cpLoss)));
+    const endTopPct = Math.round((endMoves.filter((m) => m.bestUci && m.uci === m.bestUci).length / endMoves.length) * 100);
+    endgameMastery = {
+      opAcc,
+      endAcc,
+      endAcpl,
+      endCount: endMoves.length,
+      endTopPct,
+      gap: Math.round((endAcc - opAcc) * 10) / 10,
+      startPly: endMoves[0].ply,
+      startMove: endMoves[0].moveNumber,
+      flagged: endAcc >= 91 && (endAcc - opAcc) >= 14 && oppRating < 1500
+    };
+  }
+
   // 3. Longest "God-Mode" Streak (consecutive Best / Great / Excellent moves after move 4)
   let curStreak = 0;
   let curStart = null;
@@ -1559,8 +1618,18 @@ function computeFairPlayAnalysis(moves, game, oppStats) {
   let pts = 0;
   const signals = [];
 
-  // Signal A: Switch-On Surge (up to 34 pts)
-  if (bestSwitch && bestSwitch.accBefore <= 80 && bestSwitch.accAfter >= 90 && bestSwitch.afterCount >= 7) {
+  // Signal A1: Tilt-Toggle After Falling Behind (up to 38 pts — classic "suck early, toggle engine when losing")
+  if (behindToggle && behindToggle.flagged) {
+    const tPts = Math.min(38, Math.round((behindToggle.jump - 10) * 0.9 + (behindToggle.accAfter - 88) * 2.4 + (behindToggle.pauseSec >= 15 ? 6 : 0)));
+    pts += Math.max(14, tPts);
+    const pauseTxt = behindToggle.pauseSec && behindToggle.pauseSec >= 15 ? ` after a ${formatSpent(behindToggle.pauseSec)} pause` : '';
+    signals.push({
+      level: tPts >= 24 ? 'high' : 'med',
+      title: `🎯 Tilt-Toggle Signal: Master Play After Falling Down -${behindToggle.deficitPawns} (Move ${behindToggle.moveNumber}${pauseTxt})`,
+      detail: `Before falling behind: ${behindToggle.accBefore}% acc (ACPL ${behindToggle.acplBefore}). After dropping to -${behindToggle.deficitPawns}: played ${behindToggle.movesAfter} moves at ${behindToggle.accAfter}% acc (ACPL ${behindToggle.acplAfter}, ${behindToggle.topAfterPct}% #1 engine match).`,
+      ply: behindToggle.ply
+    });
+  } else if (bestSwitch && bestSwitch.accBefore <= 80 && bestSwitch.accAfter >= 90 && bestSwitch.afterCount >= 7) {
     const switchPts = Math.min(34, Math.round((bestSwitch.jump - 12) * 0.9 + (bestSwitch.accAfter - 89) * 2.2));
     pts += Math.max(8, switchPts);
     const pauseNote = bestSwitch.pauseSec && bestSwitch.pauseSec >= 18
@@ -1575,8 +1644,20 @@ function computeFairPlayAnalysis(moves, game, oppStats) {
   } else {
     signals.push({
       level: 'low',
-      title: 'No Sudden Opening-to-God-Mode Surge',
-      detail: 'Opponent accuracy stayed relatively consistent across the game without a sharp mid-game jump.'
+      title: 'No Tilt-Toggle Surge After Falling Behind',
+      detail: 'Opponent did not suddenly jump into 90%+ engine accuracy after falling into a losing position.'
+    });
+  }
+
+  // Signal A2: Endgame Master Anomaly (up to 22 pts)
+  if (endgameMastery && endgameMastery.flagged) {
+    const ePts = Math.min(22, Math.round((endgameMastery.gap - 10) * 0.7 + (endgameMastery.endAcc - 90) * 1.8));
+    pts += Math.max(10, ePts);
+    signals.push({
+      level: ePts >= 16 ? 'high' : 'med',
+      title: `🏁 Endgame Master Anomaly: ${endgameMastery.opAcc}% Opening → ${endgameMastery.endAcc}% Endgame`,
+      detail: `Played like a beginner in the opening (${endgameMastery.opAcc}%), then played ${endgameMastery.endCount} endgame moves at ${endgameMastery.endAcc}% (ACPL ${endgameMastery.endAcpl}, ${endgameMastery.endTopPct}% #1 match).`,
+      ply: endgameMastery.startPly
     });
   }
 
@@ -1663,6 +1744,16 @@ function computeFairPlayAnalysis(moves, game, oppStats) {
     ? `${game.opponent} played at ${bestSwitch.accBefore}% early on, then suddenly jumped to ${bestSwitch.accAfter}% from Move ${bestSwitch.moveNumber} onward (+${bestSwitch.jump}% surge).`
     : `${game.opponent} (${oppRating}) matched Stockfish's #1 move ${engineMatchPct}% of the time with an ACPL of ${oppStats?.acpl ?? '—'}.`;
 
+  const timeline = oppMoves.map((m) => ({
+    ply: m.ply,
+    moveNumber: m.moveNumber,
+    san: m.san,
+    acc: Math.round(m.accuracy),
+    isTop1: Boolean(m.bestUci && m.uci === m.bestUci),
+    wasBehind: (oppColor === 'w' ? m.whiteCpBefore : -m.whiteCpBefore) <= -200,
+    classification: m.classification
+  }));
+
   return {
     score,
     verdict,
@@ -1670,10 +1761,66 @@ function computeFairPlayAnalysis(moves, game, oppStats) {
     summary,
     signals,
     switchOn: bestSwitch,
+    behindToggle,
+    endgameMastery,
+    timeline,
     godStreak,
     engineMatchPct,
     nonTrivialCount: nonTrivial.length,
     metronomeCv
+  };
+}
+
+/**
+ * 1-click public Chess.com Opponent Profile & Recent Win-Streak Scanner
+ */
+export async function scanOpponentRecentRecord(username) {
+  const clean = (username || '').trim().toLowerCase();
+  if (!clean) throw new Error('Missing opponent username');
+  const [profRes, archRes] = await Promise.all([
+    fetch(`https://api.chess.com/pub/player/${encodeURIComponent(clean)}`, { cache: 'no-store' }),
+    fetch(`https://api.chess.com/pub/player/${encodeURIComponent(clean)}/games/archives`, { cache: 'no-store' })
+  ]);
+  const prof = profRes.ok ? await profRes.json() : {};
+  const archData = archRes.ok ? await archRes.json() : { archives: [] };
+  const archives = (archData.archives || []).slice().reverse();
+
+  const recent = [];
+  for (let i = 0; i < Math.min(2, archives.length) && recent.length < 20; i++) {
+    const r = await fetch(archives[i], { cache: 'no-store' });
+    if (!r.ok) continue;
+    const d = await r.json();
+    const list = (d.games || []).slice().reverse();
+    for (const g of list) {
+      if (g.rules && g.rules !== 'chess') continue;
+      const isW = (g.white?.username || '').toLowerCase() === clean;
+      const mySide = isW ? g.white : g.black;
+      const oppSide = isW ? g.black : g.white;
+      const res = mySide?.result === 'win' ? 'W' : (oppSide?.result === 'win' ? 'L' : 'D');
+      recent.push({ res, rating: mySide?.rating || null, endTime: g.end_time || 0 });
+      if (recent.length >= 20) break;
+    }
+  }
+
+  const wins = recent.filter((x) => x.res === 'W').length;
+  const losses = recent.filter((x) => x.res === 'L').length;
+  const winRate = recent.length ? Math.round((wins / recent.length) * 100) : 0;
+  const ratings = recent.map((x) => x.rating).filter((v) => v != null);
+  const ratingDelta = ratings.length >= 2 ? ratings[0] - ratings[ratings.length - 1] : 0;
+  const joinedDaysAgo = prof.joined ? Math.floor((Date.now() / 1000 - prof.joined) / 86400) : null;
+  const status = prof.status || 'basic';
+
+  return {
+    username: prof.username || username,
+    status,
+    joinedDaysAgo,
+    gamesChecked: recent.length,
+    wins,
+    losses,
+    draws: recent.length - wins - losses,
+    winRate,
+    ratingDelta,
+    streakStr: recent.slice(0, 12).map((x) => x.res).join(' ')
   };
 }
 

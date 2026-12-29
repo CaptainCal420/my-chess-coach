@@ -10,6 +10,7 @@ import {
   fetchChessComGames,
   parsePastedInput,
   analyzeGame,
+  scanOpponentRecentRecord,
   cpToWinPct,
   formatScore,
   formatClock,
@@ -164,8 +165,11 @@ const el = {
   fpGauge: document.getElementById('fpGauge'),
   fpScoreNum: document.getElementById('fpScoreNum'),
   fpMeterFill: document.getElementById('fpMeterFill'),
+  btnScanOpponent: document.getElementById('btnScanOpponent'),
+  fpProfileScanResult: document.getElementById('fpProfileScanResult'),
   fpProfileLink: document.getElementById('fpProfileLink'),
   fpSwitchCard: document.getElementById('fpSwitchCard'),
+  fpChart: document.getElementById('fpChart'),
   fpSignalMeta: document.getElementById('fpSignalMeta'),
   fpSignalsList: document.getElementById('fpSignalsList'),
 
@@ -1174,13 +1178,20 @@ function renderFairPlayTab() {
     el.fpSignalMeta.textContent = `${g.opponent} (${g.opponentRating || '?'}) • ${fp.engineMatchPct}% #1 match`;
   }
 
-  // Highlight "Switch-On" Split Comparison if detected
-  if (fp.switchOn && fp.switchOn.jump >= 14) {
-    const sw = fp.switchOn;
+  if (el.fpProfileScanResult) {
+    el.fpProfileScanResult.classList.add('hidden');
+    el.fpProfileScanResult.innerHTML = '';
+  }
+
+  // Highlight Tilt-Toggle (After Falling Behind) OR general Switch-On Split Comparison
+  const sw = (fp.behindToggle && fp.behindToggle.flagged) ? fp.behindToggle : (fp.switchOn && fp.switchOn.jump >= 14 ? fp.switchOn : null);
+  if (sw) {
+    const isBehind = Boolean(fp.behindToggle && sw === fp.behindToggle);
+    const afterCnt = isBehind ? sw.movesAfter : sw.afterCount;
     el.fpSwitchCard.classList.remove('hidden');
     el.fpSwitchCard.innerHTML = `
       <div class="adv-section-title">
-        <span>⚡ Opening vs. Mid-Game Surge Detected</span>
+        <span>${isBehind ? `🎯 Tilt-Toggle: After Falling Down -${sw.deficitPawns}` : '⚡ Opening vs. Mid-Game Surge'}</span>
         <button class="btn btn-ghost btn-sm" id="jumpSwitchMoveBtn">Jump to Move ${sw.moveNumber} (${sw.san}) ↗</button>
       </div>
       <div class="fp-switch-grid">
@@ -1191,7 +1202,7 @@ function renderFairPlayTab() {
         </div>
         <div style="font-size:1.25rem;font-weight:900;color:var(--gold-bright)">→ +${sw.jump}% →</div>
         <div class="fp-switch-box">
-          <div class="metric-label">Move ${sw.moveNumber}+ (${sw.afterCount} moves)</div>
+          <div class="metric-label">Move ${sw.moveNumber}+ (${afterCnt} moves)</div>
           <div class="metric-val" style="color:#86efac">${sw.accAfter}%</div>
           <div class="metric-sub">ACPL ${sw.acplAfter} • ${sw.topAfterPct}% #1 match</div>
         </div>
@@ -1202,7 +1213,9 @@ function renderFairPlayTab() {
     el.fpSwitchCard.classList.add('hidden');
   }
 
-  el.fpSignalsList.innerHTML = (fp.signals || []).map((s, idx) => `
+  renderFairPlayTimeline(fp.timeline || []);
+
+  el.fpSignalsList.innerHTML = (fp.signals || []).map((s) => `
     <div class="fp-signal level-${s.level}${s.ply ? ' clickable' : ''}" ${s.ply ? `data-ply="${s.ply}" title="Click to jump to this move"` : ''}>
       <strong>${s.title}${s.ply ? ' ↗' : ''}</strong>
       <p>${s.detail}</p>
@@ -1211,6 +1224,36 @@ function renderFairPlayTab() {
 
   el.fpSignalsList.querySelectorAll('.fp-signal.clickable').forEach((node) => {
     node.addEventListener('click', () => jumpToPly(Number(node.dataset.ply)));
+  });
+}
+
+function renderFairPlayTimeline(timeline) {
+  const canvas = el.fpChart;
+  if (!canvas || !timeline.length) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const slotW = (w - 16) / timeline.length;
+  const barW = Math.max(3, slotW - 2);
+
+  // Shaded red background behind moves where the opponent was losing (<= -2.0 pawns)
+  timeline.forEach((pt, i) => {
+    const x = 8 + i * slotW;
+    if (pt.wasBehind) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+      ctx.fillRect(x - 1, 2, slotW, h - 4);
+    }
+    const bh = Math.max(4, (pt.acc / 100) * (h - 14));
+    ctx.fillStyle = pt.acc >= 90 ? '#22c55e' : (pt.acc >= 75 ? '#38bdf8' : (pt.acc >= 55 ? '#f59e0b' : '#ef4444'));
+    ctx.fillRect(x, h - bh - 4, barW, bh);
+
+    // Bright cyan top cap whenever opponent matched Stockfish's exact #1 move!
+    if (pt.isTop1) {
+      ctx.fillStyle = '#00e5ff';
+      ctx.fillRect(x, h - bh - 7, barW, 3);
+    }
   });
 }
 
@@ -2057,6 +2100,42 @@ function bindEvents() {
     } else if (state.currentGame) {
       const introClip = state.currentGame.outcome === 'win' ? 'intro_win' : (state.currentGame.outcome === 'loss' ? 'intro_loss' : 'intro_draw');
       playCalicoClip(introClip, { force: true });
+    }
+  });
+
+  el.fpChart?.addEventListener('click', (e) => {
+    const tl = state.analysis?.fairPlay?.timeline;
+    if (!tl || !tl.length) return;
+    const rect = el.fpChart.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+    const pt = tl[Math.floor(frac * tl.length)];
+    if (pt) jumpToPly(pt.ply);
+  });
+
+  el.btnScanOpponent?.addEventListener('click', async () => {
+    const opp = state.analysis?.game?.opponent;
+    if (!opp) return;
+    el.btnScanOpponent.disabled = true;
+    el.btnScanOpponent.textContent = 'Scanning...';
+    el.fpProfileScanResult.classList.remove('hidden');
+    el.fpProfileScanResult.textContent = `Fetching ${opp}'s last 20 public games from Chess.com...`;
+    try {
+      const rec = await scanOpponentRecentRecord(opp);
+      const ageTxt = rec.joinedDaysAgo != null ? `Account age: ${rec.joinedDaysAgo} days` : '';
+      const statusBadge = rec.status === 'closed:fair_play_violations'
+        ? `<strong style="color:#ff4d6d">🚨 ACCOUNT ALREADY CLOSED FOR FAIR PLAY VIOLATIONS ON CHESS.COM!</strong>`
+        : '';
+      const deltaSign = rec.ratingDelta >= 0 ? '+' : '';
+      el.fpProfileScanResult.innerHTML = `
+        ${statusBadge}
+        <div><strong>${rec.username}</strong> — Last ${rec.gamesChecked} games: <strong>${rec.wins}W - ${rec.losses}L - ${rec.draws}D (${rec.winRate}% win rate)</strong> • Rating shift: <strong>${deltaSign}${rec.ratingDelta}</strong></div>
+        <div class="muted">${ageTxt} • Recent form (newest first): <code>${rec.streakStr}</code></div>
+      `;
+    } catch (err) {
+      el.fpProfileScanResult.textContent = `Could not scan profile: ${err.message}`;
+    } finally {
+      el.btnScanOpponent.disabled = false;
+      el.btnScanOpponent.textContent = '🔍 Scan Last 20 Games';
     }
   });
 

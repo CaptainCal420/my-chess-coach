@@ -1636,6 +1636,28 @@ body {
   color: var(--muted);
 }
 
+#fpChart {
+  width: 100%;
+  height: 98px;
+  display: block;
+  border-radius: 7px;
+  background: var(--surface-inner);
+  cursor: pointer;
+}
+
+.fp-scan-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-inner);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: #e6ecf5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .tab {
   border: none;
   background: transparent;
