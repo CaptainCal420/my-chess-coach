@@ -261,6 +261,9 @@ function setSpeakingUi(isSpeaking, mood = null) {
 }
 
 function stopCalicoAudio() {
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+  }
   if (state.activeAudio) {
     try {
       state.activeAudio.pause();
@@ -342,6 +345,87 @@ function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
   }
 
   return playAudioFallback(clipKey, mood, emoRate);
+}
+
+function humanizeChessMoveForSpeech(text) {
+  const pieceMap = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
+  return text
+    .replace(/\bO-O-O\b/g, 'castles queenside')
+    .replace(/\bO-O\b/g, 'castles kingside')
+    // e.g. 8...Bb7, 15.Qxd2+, 4...f4, 36...Rd1#
+    .replace(/\b(\d+)(\.{1,3})([KQRBN]?)([a-h]?[1-8]?)(x?)([a-h][1-8])(=?[QRBN]?)([+#]?)\b/g, (_, num, dots, pc, dis, cap, sq, promo, chk) => {
+      const pName = pc ? pieceMap[pc] : 'pawn';
+      const action = cap ? 'takes' : 'to';
+      const sqSpoken = `${sq[0]} ${sq[1]}`;
+      const promoTxt = promo ? ` promoting to ${pieceMap[promo.replace('=', '')] || 'queen'}` : '';
+      const chkTxt = chk === '#' ? ', checkmate!' : (chk === '+' ? ', with check' : '');
+      return `move ${num}, ${pName} ${action} ${sqSpoken}${promoTxt}${chkTxt}`;
+    })
+    .replace(/\b([a-h])([1-8])\b/g, '$1 $2');
+}
+
+function toPirateStyle(text, classification = '') {
+  let s = humanizeChessMoveForSpeech(text || '');
+  s = s
+    .replace(/\byour\b/gi, 'yer')
+    .replace(/\byou're\b/gi, 'ye be')
+    .replace(/\byou\b/gi, 'ye')
+    .replace(/\bOpponent\b/g, 'The enemy captain')
+    .replace(/\bopponent\b/g, 'enemy captain')
+    .replace(/\bpressuring\b/gi, 'aiming cannons at')
+    .replace(/\bthreatens?\b/gi, 'aims cannons at')
+    .replace(/\bpieces\b/gi, 'fleet')
+    .replace(/\bactive square\b/gi, 'strong battle post')
+    .replace(/\bback rank\b/gi, 'home deck')
+    .replace(/\bcenter\b/gi, 'high seas in the center');
+
+  const isBad = ['blunder', 'mistake', 'miss'].includes(classification);
+  const isGreat = ['great', 'best', 'excellent'].includes(classification);
+  const opener = isBad
+    ? pickRandom(['Blimey, matey! ', 'Shiver me timbers! ', 'Arrgh, watch out Captain! '])
+    : isGreat
+    ? pickRandom(['Ahoy, Captain! ', 'Aye, well sailed! ', 'Har har! '])
+    : pickRandom(['Ahoy! ', 'Steady on deck! ', 'Look sharp, matey! ']);
+
+  return opener + s;
+}
+
+function speakPirateLine(rawText, classification = '') {
+  stopCalicoAudio();
+  if (!rawText || !('speechSynthesis' in window)) return;
+  const pirateText = toPirateStyle(rawText, classification);
+  const mood = ['blunder', 'mistake', 'miss'].includes(classification)
+    ? 'heartbreak'
+    : (['great', 'best', 'excellent'].includes(classification) ? 'hype' : null);
+
+  try {
+    const u = new SpeechSynthesisUtterance(pirateText);
+    const voices = window.speechSynthesis.getVoices() || [];
+    // Prefer a deep British male voice (closest to Captain Calico's Silas accent!)
+    const preferred =
+      voices.find((v) => /george|ryan|daniel|arthur|uk english male|en-gb/i.test(`${v.name} ${v.lang}`) && !/female|hazel|susan|sonia|libby/i.test(v.name)) ||
+      voices.find((v) => /en-gb/i.test(v.lang)) ||
+      voices.find((v) => /male|david|mark|guy/i.test(v.name)) ||
+      voices[0];
+    if (preferred) u.voice = preferred;
+    u.pitch = 0.84;
+    u.rate = mood === 'hype' ? 1.0 : (mood === 'heartbreak' ? 0.90 : 0.95);
+
+    u.onstart = () => {
+      calicoAvatar.isSpeaking = true;
+      calicoAvatar.mood = mood;
+      setSpeakingUi(true, mood);
+    };
+    const finish = () => {
+      calicoAvatar.stopSpeaking();
+      setSpeakingUi(false, null);
+    };
+    u.onend = finish;
+    u.onerror = finish;
+    window.speechSynthesis.speak(u);
+  } catch {
+    // ignore speech errors
+  }
 }
 
 function playAudioFallback(clipKey, mood, emoRate) {
@@ -1986,6 +2070,34 @@ function bindEvents() {
     const frac = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
     const chosen = myMoves[Math.floor(frac * myMoves.length)];
     if (chosen) jumpToPly(chosen.ply);
+  });
+
+  el.blockOnBoard?.addEventListener('click', () => {
+    if (!state.analysis) return;
+    if (state.ply === 0) {
+      speakPirateLine(el.moveWhatHappened.textContent, 'best');
+      return;
+    }
+    const m = state.analysis.moves[state.ply - 1];
+    state.visualBeatPhase = 'beat1';
+    el.blockOnBoard?.classList.add('active-beat');
+    el.blockAdvice?.classList.remove('active-beat');
+    renderTelestrator();
+    speakPirateLine(m?.coach?.whatHappened || el.moveWhatHappened.textContent, m?.classification || '');
+  });
+
+  el.blockAdvice?.addEventListener('click', () => {
+    if (!state.analysis) return;
+    if (state.ply === 0) {
+      speakPirateLine(el.moveAdviceBody.textContent, 'best');
+      return;
+    }
+    const m = state.analysis.moves[state.ply - 1];
+    state.visualBeatPhase = 'beat2';
+    el.blockOnBoard?.classList.remove('active-beat');
+    el.blockAdvice?.classList.add('active-beat');
+    renderTelestrator();
+    speakPirateLine(m?.coach?.advice || el.moveAdviceBody.textContent, m?.classification || '');
   });
 
   el.moveSpeakTipBtn.addEventListener('click', () => {

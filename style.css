@@ -1166,6 +1166,39 @@ body {
   border-color: rgba(228, 180, 84, 0.38);
 }
 
+.advice-block.clickable-block {
+  cursor: pointer;
+}
+
+.advice-block.clickable-block:hover {
+  border-color: var(--gold);
+  background: rgba(228, 180, 84, 0.09);
+}
+
+.advice-kicker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.advice-kicker-row .advice-kicker {
+  margin-bottom: 0;
+}
+
+.click-speak-hint {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.advice-block.clickable-block:hover .click-speak-hint {
+  color: var(--gold-bright);
+  opacity: 1;
+}
+
 .advice-block.active-beat {
   border-color: var(--gold-bright);
   box-shadow: 0 0 0 1px rgba(247, 205, 112, 0.45), 0 6px 18px rgba(228, 180, 84, 0.16);

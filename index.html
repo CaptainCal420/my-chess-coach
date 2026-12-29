@@ -231,12 +231,18 @@
         </div>
 
         <div class="advice-blocks">
-          <div class="advice-block" id="blockOnBoard">
-            <span class="advice-kicker">1 • On the Board</span>
+          <div class="advice-block clickable-block" id="blockOnBoard" role="button" tabindex="0" title="Click to have Captain Calico read On the Board aloud in pirate style">
+            <div class="advice-kicker-row">
+              <span class="advice-kicker">1 • On the Board</span>
+              <span class="click-speak-hint">🔊 Click to Speak</span>
+            </div>
             <p id="moveWhatHappened">Step through any turn with the slider, arrow keys, mouse wheel, or press Narrate Game for slow turn-by-turn coaching.</p>
           </div>
-          <div class="advice-block advice-highlight" id="blockAdvice">
-            <span class="advice-kicker">2 • Captain Calico's Advice</span>
+          <div class="advice-block advice-highlight clickable-block" id="blockAdvice" role="button" tabindex="0" title="Click to hear Captain Calico's Advice">
+            <div class="advice-kicker-row">
+              <span class="advice-kicker">2 • Captain Calico's Advice</span>
+              <span class="click-speak-hint">🔊 Click to Hear</span>
+            </div>
             <p id="moveAdviceBody">Animated tactical lines draw in sync with Captain Calico's explanation, and automatically clear away when you practice your own moves.</p>
             <div id="sfProofStrip" class="sf-proof-strip hidden"></div>
           </div>
