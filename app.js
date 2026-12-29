@@ -5,6 +5,7 @@ import { Chess } from './vendor/chess.js';
 import { PIECE_SVG } from './pieces.js';
 import { StockfishEngine } from './engine.js';
 import { buildTelestratorSvg } from './visuals.js';
+import { CalicoAvatar } from './avatar.js';
 import {
   fetchChessComGames,
   parsePastedInput,
@@ -224,6 +225,8 @@ const HEARTBREAK_CLIPS = new Set([
   'wrong_1', 'wrong_2', 'tip_doubled_pawns', 'tip_miss_punish'
 ]);
 
+const calicoAvatar = new CalicoAvatar([el.calicoAvatar, el.narrationAvatar]);
+
 function setSpeakingUi(isSpeaking, mood = null) {
   el.calicoAvatar?.classList.toggle('speaking', isSpeaking);
   el.narrationAvatar?.classList.toggle('speaking', isSpeaking);
@@ -233,6 +236,7 @@ function setSpeakingUi(isSpeaking, mood = null) {
   el.calicoAvatar?.classList.toggle('mood-heartbreak', isSpeaking && mood === 'heartbreak');
   el.narrationBanner?.classList.toggle('mood-hype', isSpeaking && mood === 'hype');
   el.narrationBanner?.classList.toggle('mood-heartbreak', isSpeaking && mood === 'heartbreak');
+  if (!isSpeaking) calicoAvatar.stopSpeaking();
 }
 
 function stopCalicoAudio() {
@@ -245,6 +249,7 @@ function stopCalicoAudio() {
     }
     state.activeAudio = null;
   }
+  calicoAvatar.stopSpeaking();
   setSpeakingUi(false, null);
 }
 
@@ -252,7 +257,6 @@ function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
   if ((!state.voiceEnabled && !force) || !clipKey) return Promise.resolve();
   stopCalicoAudio();
   const mood = HYPE_CLIPS.has(clipKey) ? 'hype' : (HEARTBREAK_CLIPS.has(clipKey) ? 'heartbreak' : null);
-  // Dynamic emotional pacing: hype bursts slightly punchier, disappointment slightly heavier/slower
   const baseRate = rate || getCurrentPace().speechRate;
   const emoRate = mood === 'hype'
     ? Math.min(1.06, baseRate + 0.06)
@@ -261,8 +265,10 @@ function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
   return new Promise((resolve) => {
     try {
       const audio = new Audio(`./audio/calico/${clipKey}.mp3?v=2`);
+      audio.crossOrigin = 'anonymous';
       audio.playbackRate = emoRate;
       state.activeAudio = audio;
+      calicoAvatar.attachAudio(audio, mood);
       setSpeakingUi(true, mood);
       let finished = false;
       const done = () => {
