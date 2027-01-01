@@ -7,8 +7,8 @@
   <title>Captain Calico's Chess Study — Stockfish 19 Coach</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <link rel="stylesheet" href="./style.css?v=3" />
 </head>
 <body data-board-theme="walnut">
   <header class="topbar">
@@ -23,7 +23,7 @@
     <div class="controls-bar">
       <label class="field">
         <span>Chess.com User</span>
-        <input id="usernameInput" type="text" value="mattthesecond69" autocomplete="off" spellcheck="false" />
+        <input id="usernameInput" type="text" value="CalicoCavendish" autocomplete="off" spellcheck="false" />
       </label>
 
       <label class="field field-sm">
@@ -60,8 +60,16 @@
       <button id="voiceToggleBtn" class="btn btn-ghost" title="Toggle Captain Calico's voice" aria-pressed="true">
         🔊 Calico Voice
       </button>
+      <button id="saltToggleBtn" class="btn btn-ghost" title="How rough his language is">🏴‍☠️ Salty</button>
     </div>
   </header>
+
+  <nav class="decks" aria-label="What to do">
+    <button class="deck-btn active" data-deck="review">🔍 Review</button>
+    <button class="deck-btn" data-deck="play">⚔️ Play Calico</button>
+    <button class="deck-btn" data-deck="openings">📖 Openings</button>
+    <button class="deck-btn" data-deck="puzzles">🧩 Puzzles</button>
+  </nav>
 
   <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite">
     <div class="status-row">
@@ -109,7 +117,7 @@
       <div class="player-strip" id="bottomPlayerStrip">
         <div class="player-id">
           <span class="color-dot dot-white" id="bottomDot"></span>
-          <span class="player-name" id="bottomPlayerName">mattthesecond69</span>
+          <span class="player-name" id="bottomPlayerName">CalicoCavendish</span>
           <span class="player-rating" id="bottomPlayerRating"></span>
           <span class="material-tag" id="bottomMaterialTag"></span>
         </div>
@@ -223,24 +231,26 @@
             <h3 id="moveNoteTitle">Starting Position</h3>
           </div>
           <div class="turn-coach-btns">
-            <button id="btnShowWhy" class="btn btn-ghost btn-sm hidden" title="Animate Stockfish's 3-move follow-up right on the board">▶ Show Why</button>
+            <button id="btnExplain" class="btn btn-ghost btn-sm hidden" title="Walk through what happens next, one move at a time">💡 Explain</button>
+            <button id="btnShowWhy" class="btn btn-ghost btn-sm hidden" title="Walk through the stronger line on the board">★ Best</button>
             <button id="moveSpeakTipBtn" class="btn btn-ghost btn-sm speak-tip-btn" title="Hear Captain Calico's advice for this turn">
-              🔊 Hear Advice
+              🔊 Hear it
             </button>
+            <button id="btnNextTurn" class="btn btn-primary btn-sm" title="Next move, and hear about it">Next →</button>
           </div>
         </div>
 
         <div class="advice-blocks">
           <div class="advice-block clickable-block" id="blockOnBoard" role="button" tabindex="0" title="Click to have Captain Calico read On the Board aloud in pirate style">
             <div class="advice-kicker-row">
-              <span class="advice-kicker">1 • On the Board</span>
+              <span class="advice-kicker">Calico says</span>
               <span class="click-speak-hint">🔊 Click to Speak</span>
             </div>
             <p id="moveWhatHappened">Step through any turn with the slider, arrow keys, mouse wheel, or press Narrate Game for slow turn-by-turn coaching.</p>
           </div>
           <div class="advice-block advice-highlight clickable-block" id="blockAdvice" role="button" tabindex="0" title="Click to hear Captain Calico's Advice">
             <div class="advice-kicker-row">
-              <span class="advice-kicker">2 • Captain Calico's Advice</span>
+              <span class="advice-kicker" id="adviceKicker">Calico's advice</span>
               <span class="click-speak-hint">🔊 Click to Hear</span>
             </div>
             <p id="moveAdviceBody">Animated tactical lines draw in sync with Captain Calico's explanation, and automatically clear away when you practice your own moves.</p>
@@ -248,6 +258,8 @@
           </div>
         </div>
       </div>
+
+      <div id="deckPane" class="deck-pane"></div>
 
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="stats" role="tab" aria-selected="true">📊 Adv. Stats</button>
@@ -437,7 +449,7 @@
         <div class="backup-body">
           <p class="muted">
             Paste any PGN (including Bot games) or your
-            <a id="manualArchiveLink" href="https://api.chess.com/pub/player/mattthesecond69/games/archives" target="_blank" rel="noopener">Chess.com archive JSON</a>.
+            <a id="manualArchiveLink" href="https://api.chess.com/pub/player/CalicoCavendish/games/archives" target="_blank" rel="noopener">Chess.com archive JSON</a>.
           </p>
           <textarea id="pasteInput" rows="4" placeholder="Paste PGN or Chess.com JSON here..."></textarea>
           <button id="reviewPastedBtn" class="btn btn-primary btn-sm">Review Pasted Game</button>
@@ -446,6 +458,6 @@
     </section>
   </main>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>

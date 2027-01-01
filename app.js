@@ -4,7 +4,8 @@
 import { Chess } from './vendor/chess.js';
 import { PIECE_SVG } from './pieces.js';
 import { StockfishEngine } from './engine.js';
-import { buildTelestratorSvg } from './visuals.js';
+import { buildTelestratorSvg, buildArrowsSvg } from './visuals.js';
+import { createStudio, rememberMistakes } from './studio.js';
 import { CalicoAvatar } from './avatar.js';
 import {
   fetchChessComGames,
@@ -44,7 +45,7 @@ const TAG_TO_CLIP = {
 const PIECE_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
 const state = {
-  username: localStorage.getItem(USER_STORAGE_KEY) || 'mattthesecond69',
+  username: localStorage.getItem(USER_STORAGE_KEY) || 'CalicoCavendish',
   boardTheme: localStorage.getItem(THEME_STORAGE_KEY) || 'walnut',
   games: [],
   currentGame: null,
@@ -82,6 +83,9 @@ const state = {
   abortController: null
 };
 
+const HERE = ['localhost', '127.0.0.1'].includes(location.hostname);
+state.mode = null; // set while playing, drilling openings or solving puzzles: {fen, last, canMove, onMove, onTap, arrows, rings, names, cp}
+state.salty = (localStorage.getItem('coach_salty') ?? String(HERE)) === 'true';
 const engine = new StockfishEngine('./vendor/stockfish.js');
 
 const el = {
@@ -184,6 +188,11 @@ const el = {
   moveTimeTag: document.getElementById('moveTimeTag'),
   moveNoteTitle: document.getElementById('moveNoteTitle'),
   btnShowWhy: document.getElementById('btnShowWhy'),
+  btnExplain: document.getElementById('btnExplain'),
+  btnNextTurn: document.getElementById('btnNextTurn'),
+  saltToggleBtn: document.getElementById('saltToggleBtn'),
+  adviceKicker: document.getElementById('adviceKicker'),
+  deckPane: document.getElementById('deckPane'),
   moveSpeakTipBtn: document.getElementById('moveSpeakTipBtn'),
   moveWhatHappened: document.getElementById('moveWhatHappened'),
   moveAdviceBody: document.getElementById('moveAdviceBody'),
@@ -265,6 +274,8 @@ function setSpeakingUi(isSpeaking, mood = null) {
 }
 
 function stopCalicoAudio() {
+  voice.token++;
+  voice.finish?.();
   if ('speechSynthesis' in window) {
     try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
   }
@@ -351,6 +362,121 @@ function playCalicoClip(clipKey, { force = false, rate = null } = {}) {
   return playAudioFallback(clipKey, mood, emoRate);
 }
 
+// ---------- Calico says any line, in his own voice when the assistant is running on this PC ----------
+const voice = { token: 0, finish: null, local: null, lines: new Map() };
+async function askCalico(path, body, ms) {
+  const res = await fetch(`http://127.0.0.1:8421${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
+async function askForLine(text) {
+  const stop = new AbortController();
+  let timer = setTimeout(() => stop.abort(), 12000); // he may still be making it
+  try {
+    const res = await fetch('http://127.0.0.1:8421/talk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'say', text }), signal: stop.signal });
+    if (!res.ok) throw new Error(String(res.status));
+    const reader = res.body.getReader(), parts = [];
+    for (;;) {
+      clearTimeout(timer);
+      timer = setTimeout(() => stop.abort(), 500);
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+    }
+    return JSON.parse(await new Blob(parts).text());
+  } finally { clearTimeout(timer); }
+}
+function calicoIsHere() {
+  if (!HERE) return Promise.resolve(false);
+  if (!voice.local || Date.now() - voice.asked > 10000 && !voice.found) {
+    voice.asked = Date.now();
+    voice.local = askCalico('/hello', {}, 5000).then((r) => (voice.found = r.name === 'Calico')).catch(() => (voice.found = false));
+  }
+  return voice.local;
+}
+// One line is made at a time; whatever he needs to say now jumps the queue.
+const queue = { jobs: [], busy: false };
+function makeLine(text, now) {
+  return new Promise((resolve, reject) => {
+    queue.jobs[now ? 'unshift' : 'push']({ text, resolve, reject });
+    if (queue.jobs.length > 12) queue.jobs.pop().reject(new Error('stale'));
+    pump();
+  });
+}
+async function pump() {
+  if (queue.busy || !queue.jobs.length) return;
+  queue.busy = true;
+  const job = queue.jobs.shift();
+  // A reply sometimes stalls halfway across. He keeps finished lines, so asking again is instant.
+  for (let go = 1; go <= 8; go++) {
+    try { job.resolve(await askForLine(job.text)); break; } catch (err) { if (go === 8) job.reject(err); }
+  }
+  queue.busy = false;
+  pump();
+}
+function lineAudio(text, now = false) { // made once, and kept for a while
+  const waiting = now ? queue.jobs.findIndex((j) => j.text === text) : -1;
+  if (waiting > 0) queue.jobs.unshift(...queue.jobs.splice(waiting, 1));
+  if (!voice.lines.has(text)) {
+    voice.lines.set(text, calicoIsHere().then((yes) => (yes ? makeLine(text, now) : Promise.reject(new Error('away'))))
+      .then((r) => (r?.wav ? URL.createObjectURL(new Blob([Uint8Array.from(atob(r.wav), (c) => c.charCodeAt(0))], { type: 'audio/wav' })) : null))
+      .catch(() => { voice.lines.delete(text); return null; }));
+    if (voice.lines.size > 60) {
+      const [old, url] = voice.lines.entries().next().value;
+      voice.lines.delete(old);
+      url.then((u) => u && URL.revokeObjectURL(u));
+    }
+  }
+  return voice.lines.get(text);
+}
+function chunks(text) {
+  const out = [''];
+  for (const bit of text.match(/[^.!?]+[.!?]*\s*/g) || [text]) {
+    if ((out[out.length - 1] + bit).length > 110 && out[out.length - 1].trim().length > 12) out.push('');
+    out[out.length - 1] += bit;
+  }
+  return out.map((t) => t.trim()).filter(Boolean);
+}
+function warmUp(text) { if (state.voiceEnabled && text) chunks(text).slice(0, 2).forEach((part) => lineAudio(part)); }
+async function say(text, mood = null) {
+  stopCalicoAudio();
+  if (!state.voiceEnabled || !text) return;
+  const token = voice.token, parts = chunks(text);
+  queue.jobs = queue.jobs.filter((j) => parts.includes(j.text) || (j.reject(new Error('stale')), false));
+  for (const [i, part] of parts.entries()) {
+    const ready = lineAudio(part, true);
+    if (parts[i + 1]) lineAudio(parts[i + 1]);
+    const url = await ready;
+    if (token !== voice.token) return;
+    if (parts[i + 2]) lineAudio(parts[i + 2]);
+    await new Promise((resolve) => {
+      const done = () => { if (voice.finish === done) voice.finish = null; resolve(); };
+      voice.finish = done;
+      if (url) {
+        const audio = new Audio(url);
+        state.activeAudio = audio;
+        calicoAvatar.attachAudio(audio, mood);
+        setSpeakingUi(true, mood);
+        audio.onended = audio.onerror = done;
+        audio.play().catch(done);
+      } else if (voice.found) { // he's here but missed this line: leave time to read it, rather than switch voices
+        setTimeout(done, 1200 + part.length * 45);
+      } else if ('speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(humanizeChessMoveForSpeech(part));
+        const all = window.speechSynthesis.getVoices() || [];
+        u.voice = all.find((v) => /en-gb/i.test(v.lang) && /george|ryan|daniel|arthur|male/i.test(v.name) && !/female/i.test(v.name)) || all.find((v) => /en-gb/i.test(v.lang)) || null;
+        u.pitch = 0.84; u.rate = 0.97;
+        u.onstart = () => { calicoAvatar.isSpeaking = true; setSpeakingUi(true, mood); };
+        u.onend = u.onerror = done;
+        window.speechSynthesis.speak(u);
+      } else done();
+    });
+    if (token !== voice.token) return;
+  }
+  state.activeAudio = null;
+  setSpeakingUi(false, null);
+}
+
 function humanizeChessMoveForSpeech(text) {
   const pieceMap = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
   return text
@@ -366,70 +492,6 @@ function humanizeChessMoveForSpeech(text) {
       return `move ${num}, ${pName} ${action} ${sqSpoken}${promoTxt}${chkTxt}`;
     })
     .replace(/\b([a-h])([1-8])\b/g, '$1 $2');
-}
-
-function toPirateStyle(text, classification = '') {
-  let s = humanizeChessMoveForSpeech(text || '');
-  s = s
-    .replace(/\byour\b/gi, 'yer')
-    .replace(/\byou're\b/gi, 'ye be')
-    .replace(/\byou\b/gi, 'ye')
-    .replace(/\bOpponent\b/g, 'The enemy captain')
-    .replace(/\bopponent\b/g, 'enemy captain')
-    .replace(/\bpressuring\b/gi, 'aiming cannons at')
-    .replace(/\bthreatens?\b/gi, 'aims cannons at')
-    .replace(/\bpieces\b/gi, 'fleet')
-    .replace(/\bactive square\b/gi, 'strong battle post')
-    .replace(/\bback rank\b/gi, 'home deck')
-    .replace(/\bcenter\b/gi, 'high seas in the center');
-
-  const isBad = ['blunder', 'mistake', 'miss'].includes(classification);
-  const isGreat = ['great', 'best', 'excellent'].includes(classification);
-  const opener = isBad
-    ? pickRandom(['Blimey, matey! ', 'Shiver me timbers! ', 'Arrgh, watch out Captain! '])
-    : isGreat
-    ? pickRandom(['Ahoy, Captain! ', 'Aye, well sailed! ', 'Har har! '])
-    : pickRandom(['Ahoy! ', 'Steady on deck! ', 'Look sharp, matey! ']);
-
-  return opener + s;
-}
-
-function speakPirateLine(rawText, classification = '') {
-  stopCalicoAudio();
-  if (!rawText || !('speechSynthesis' in window)) return;
-  const pirateText = toPirateStyle(rawText, classification);
-  const mood = ['blunder', 'mistake', 'miss'].includes(classification)
-    ? 'heartbreak'
-    : (['great', 'best', 'excellent'].includes(classification) ? 'hype' : null);
-
-  try {
-    const u = new SpeechSynthesisUtterance(pirateText);
-    const voices = window.speechSynthesis.getVoices() || [];
-    // Prefer a deep British male voice (closest to Captain Calico's Silas accent!)
-    const preferred =
-      voices.find((v) => /george|ryan|daniel|arthur|uk english male|en-gb/i.test(`${v.name} ${v.lang}`) && !/female|hazel|susan|sonia|libby/i.test(v.name)) ||
-      voices.find((v) => /en-gb/i.test(v.lang)) ||
-      voices.find((v) => /male|david|mark|guy/i.test(v.name)) ||
-      voices[0];
-    if (preferred) u.voice = preferred;
-    u.pitch = 0.84;
-    u.rate = mood === 'hype' ? 1.0 : (mood === 'heartbreak' ? 0.90 : 0.95);
-
-    u.onstart = () => {
-      calicoAvatar.isSpeaking = true;
-      calicoAvatar.mood = mood;
-      setSpeakingUi(true, mood);
-    };
-    const finish = () => {
-      calicoAvatar.stopSpeaking();
-      setSpeakingUi(false, null);
-    };
-    u.onend = finish;
-    u.onerror = finish;
-    window.speechSynthesis.speak(u);
-  } catch {
-    // ignore speech errors
-  }
 }
 
 function playAudioFallback(clipKey, mood, emoRate) {
@@ -502,6 +564,7 @@ function hideError() {
 }
 
 function getDisplayFen() {
+  if (state.mode) return state.mode.fen;
   if (state.customBoardFen) return state.customBoardFen;
   if (!state.analysis) return new Chess().fen();
   if (state.ply === 0) return state.analysis.startFen;
@@ -509,6 +572,7 @@ function getDisplayFen() {
 }
 
 function isInteractiveMode() {
+  if (state.mode) return Boolean(state.mode.canMove);
   if (!state.analysis) return false;
   if (state.freeBrowse) return false;
   if (state.wtLineIndex >= 0) return false;
@@ -585,6 +649,10 @@ function triggerTwoBeatVisuals(beatDelayMs = 1350) {
 
 function renderTelestrator() {
   if (!el.telestratorLayer) return;
+  if (state.mode) {
+    el.telestratorLayer.innerHTML = buildArrowsSvg(state.mode, state.flipped);
+    return;
+  }
   // Always keep board 100% clean when user is actively solving a puzzle or testing a custom move!
   if (!state.visualsEnabled || !state.analysis || state.ply === 0 || isInteractiveMode() || state.customBoardFen) {
     el.telestratorLayer.innerHTML = '';
@@ -712,35 +780,11 @@ async function startNarration() {
     el.narrationKicker.textContent = `Turn ${ply} of ${moves.length} • ${who} (${moveLabel})`;
     el.narrationLine.textContent = m.coach.advice;
 
-    // Slowed-down advice on EVERY turn:
-    // Speak on every one of YOUR turns, AND on opponent checks, threats, captures, or mistakes
-    // (skipping back-to-back identical voice clips so he never sounds repetitive, while still holding the full slow study pause!)
-    let clip = getClipForMove(m);
-    const oppImportant = !isMine && ['opp_check', 'opp_threat', 'opp_mistake', 'opp_capture'].includes(clip);
-    const shouldSpeak = isMine || oppImportant || m.san.includes('#');
-
-    if (shouldSpeak && clip === lastSpokenClip) {
-      // Pick a natural alternate if the exact same clip just played
-      if (isMine && (m.classification === 'best' || m.classification === 'excellent' || m.classification === 'good')) {
-        clip = clip === 'turn_solid' ? 'best' : 'turn_solid';
-      } else if (isMine && (m.classification === 'blunder' || m.classification === 'mistake')) {
-        clip = clip === 'blunder' ? 'mistake' : 'blunder';
-      } else {
-        clip = null;
-      }
-    }
-
     const pace = getCurrentPace();
-    if (shouldSpeak && clip) {
-      lastSpokenClip = clip;
-      await playCalicoClip(clip, { force: true, rate: pace.speechRate });
-      if (!(await waitWhilePaused(token))) return;
-      // Generous, unhurried pause AFTER Captain Calico finishes speaking so you can study the board!
-      if (!(await waitWithPause(pace.dwellMs, token))) return;
-    } else {
-      // Calm, unhurried pause to read the opponent's quiet move and advice card
-      if (!(await waitWithPause(pace.silentMs, token))) return;
-    }
+    if (moves[i + 1]) warmUp(spokenNote(moves[i + 1]));
+    await say(spokenNote(m), moodOf(m, isMine));
+    if (!(await waitWhilePaused(token))) return;
+    if (!(await waitWithPause(m.note?.wrong ? pace.dwellMs / 2 : pace.silentMs / 3, token))) return;
   }
 
   if (token !== state.narrationToken) return;
@@ -893,7 +937,10 @@ function renderBoard(animSpec = null) {
 
   let lastFrom = null;
   let lastTo = null;
-  if (!state.customBoardFen && state.analysis && state.ply > 0) {
+  if (state.mode) {
+    lastFrom = state.mode.last?.from;
+    lastTo = state.mode.last?.to;
+  } else if (!state.customBoardFen && state.analysis && state.ply > 0) {
     const m = state.analysis.moves[state.ply - 1];
     if (m) {
       lastFrom = m.from;
@@ -984,15 +1031,15 @@ function renderBoard(animSpec = null) {
 }
 
 function renderEvalBar() {
-  if (!state.analysis) {
+  if (!state.mode && !state.analysis || state.mode && state.mode.cp == null) {
     el.evalFillWhite.style.height = '50%';
     el.evalScoreLabel.textContent = '0.0';
     return;
   }
 
-  let whiteCp = state.analysis.startEval.whiteCp;
-  let whiteMate = state.analysis.startEval.whiteMate;
-  if (state.ply > 0) {
+  let whiteCp = state.mode ? state.mode.cp : state.analysis.startEval.whiteCp;
+  let whiteMate = state.mode ? state.mode.mate ?? null : state.analysis.startEval.whiteMate;
+  if (!state.mode && state.ply > 0) {
     const m = state.analysis.moves[state.ply - 1];
     if (m) {
       whiteCp = m.whiteCpAfter;
@@ -1011,8 +1058,8 @@ function renderEvalBar() {
 }
 
 function renderPlayerStrips(boardGrid = null) {
-  if (!state.currentGame) return;
-  const g = state.currentGame;
+  const g = state.mode?.names || state.currentGame;
+  if (!g) return;
   const topColor = state.flipped ? 'w' : 'b';
   const botColor = state.flipped ? 'b' : 'w';
 
@@ -1040,6 +1087,11 @@ function renderPlayerStrips(boardGrid = null) {
     const bEdge = diff < 0 ? `+${Math.abs(diff)}` : '';
     el.topMaterialTag.textContent = topColor === 'w' ? wEdge : bEdge;
     el.bottomMaterialTag.textContent = botColor === 'w' ? wEdge : bEdge;
+  }
+
+  if (state.mode) {
+    el.topPlayerClock.textContent = el.bottomPlayerClock.textContent = '';
+    return;
   }
 
   let wClock = state.analysis?.timeStats?.baseSec ?? null;
@@ -1445,7 +1497,7 @@ function renderTimeChart() {
 }
 
 function renderCurrentMoveNote() {
-  if (!state.analysis) return;
+  if (!state.analysis || state.mode) return;
   const total = state.analysis.moves.length;
   el.moveCounterLabel.textContent = `Move ${Math.ceil(state.ply / 2)} • Turn ${state.ply} of ${total}`;
 
@@ -1462,13 +1514,18 @@ function renderCurrentMoveNote() {
 
   const m = state.analysis.moves[state.ply - 1];
   const isMine = m.color === state.analysis.game.userColor;
+  const n = m.note;
   el.moveBadge.className = `class-badge badge-${m.classification}`;
   el.moveBadge.textContent = m.classification;
   el.turnOwnerTag.textContent = isMine ? 'Your Turn' : `Opponent (${state.analysis.game.opponent})`;
-  el.moveNoteTitle.textContent = m.coach.headline;
+  el.moveNoteTitle.textContent = `${m.moveNumber}${m.color === 'w' ? '.' : '...'} ${n?.headline || m.coach.headline}`;
   el.moveTimeTag.textContent = m.timeSpent !== null ? `⏱ ${formatSpent(m.timeSpent)}` : '';
-  el.moveWhatHappened.textContent = m.coach.whatHappened || m.coach.body;
-  el.moveAdviceBody.textContent = m.coach.advice || m.coach.body;
+  const second = n ? secondPart(n) : m.coach.advice;
+  el.moveWhatHappened.textContent = n ? [quipOf(n), n.did, n.wrong].filter(Boolean).join(' ') : m.coach.whatHappened;
+  el.moveAdviceBody.textContent = second;
+  el.adviceKicker.textContent = !n ? "Calico's advice" : n.better ? (isMine ? 'Your better option' : 'What they should have played') : n.answer ? 'What to do about it' : n.also ? 'Also worth a look' : n.book ? 'The book' : 'Stockfish says';
+  el.blockAdvice.classList.toggle('hidden', !second && !m.coach.evalShift);
+  el.btnExplain?.classList.toggle('hidden', !n?.after?.length);
 
   // Render concrete Stockfish 19 PV proof line + eval shift right inside Captain Calico's advice block
   if (el.sfProofStrip) {
@@ -1484,47 +1541,48 @@ function renderCurrentMoveNote() {
 
   // Show 1-click "▶ Show Why" animated preview on slips/mistakes/misses/blunders!
   const isSlip = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(m.classification);
-  const hasPreviewLine = isSlip && ((m.pvAfterPlayed && m.pvAfterPlayed.length >= 2) || (m.pvBest && m.pvBest.length >= 2));
+  const hasPreviewLine = Boolean(n?.instead?.length) && (isSlip || m.classification === 'good');
   el.btnShowWhy?.classList.toggle('hidden', !hasPreviewLine);
 }
 
-let showWhyRunning = false;
-async function playShowWhyPreview() {
-  if (!state.analysis || state.ply === 0 || showWhyRunning) return;
+// Explain walks through what follows; Best walks through the stronger line. Any other click stops it.
+const lineShow = { token: 0 };
+async function showLine(which) {
+  if (!state.analysis || state.ply === 0 || state.mode) return;
   const m = state.analysis.moves[state.ply - 1];
-  if (!m) return;
-  const useBest = m.pvBest && m.pvBest.length >= 2;
-  const steps = useBest ? pvToSanList(m.fenBefore, m.pvBest, 4) : pvToSanList(m.fenAfter, m.pvAfterPlayed, 4);
-  if (!steps.length) return;
-
-  showWhyRunning = true;
-  el.btnShowWhy.textContent = 'Playing...';
-  el.btnShowWhy.disabled = true;
-
-  let prevFen = useBest ? m.fenBefore : m.fenAfter;
-  state.customBoardFen = prevFen;
+  const moves = which === 'best' ? m.note?.instead : m.note?.after;
+  if (!moves?.length) return;
+  stopAutoPlay();
+  stopNarration();
+  clearBeatChoreography();
+  const token = ++lineShow.token;
+  const intro = which === 'best' ? 'Watch this instead.' : (m.note.wrong ? 'Here\'s what comes next.' : 'Here\'s how it goes from here.');
+  let fen = which === 'best' ? m.fenBefore : m.fenAfter;
+  state.customBoardFen = fen;
   renderBoard();
-  await new Promise((r) => setTimeout(r, 400));
-
-  for (const s of steps) {
-    const c = new Chess(prevFen);
-    const mv = c.move({ from: s.from, to: s.to, promotion: s.uci[4] });
-    state.customBoardFen = s.fen;
-    renderBoard(mv ? {
-      slides: [{ from: mv.from, to: mv.to, pieceKey: `${mv.color}${mv.piece}` }],
-      ghost: mv.captured ? { sq: mv.to, pieceKey: `${mv.color === 'w' ? 'b' : 'w'}${mv.captured}` } : null
-    } : null);
-    prevFen = s.fen;
-    await new Promise((r) => setTimeout(r, 950));
+  el.adviceKicker.textContent = which === 'best' ? 'The better line' : 'What comes next';
+  el.blockAdvice.classList.remove('hidden');
+  el.moveAdviceBody.textContent = intro;
+  await Promise.all([say(intro), new Promise((r) => setTimeout(r, 700))]);
+  for (const [i, mv] of moves.entries()) {
+    if (token !== lineShow.token) return;
+    if (moves[i + 1]) warmUp(moves[i + 1].text);
+    state.customBoardFen = mv.fenAfter;
+    renderBoard(buildMoveAnimations(mv));
+    el.telestratorLayer.innerHTML = buildArrowsSvg({ arrows: [[mv.from, mv.to, mv.color === state.analysis.game.userColor ? 'good' : 'bad']] }, state.flipped);
+    el.moveAdviceBody.textContent = `${mv.san}: ${mv.text}`;
+    await Promise.all([say(mv.text), new Promise((r) => setTimeout(r, 1700))]);
   }
-
-  await new Promise((r) => setTimeout(r, 600));
+  await new Promise((r) => setTimeout(r, 1200));
+  if (token !== lineShow.token) return;
   state.customBoardFen = null;
   renderBoard();
-  el.btnShowWhy.textContent = '▶ Show Why';
-  el.btnShowWhy.disabled = false;
-  showWhyRunning = false;
+  renderCurrentMoveNote();
 }
+const quipOf = (n) => (n.quip ? n.quip[state.salty ? 'salty' : 'clean'] : '');
+const secondPart = (n) => [n.better, n.rule, n.answer, n.also, n.book].filter(Boolean).join(' ');
+const spokenNote = (m) => (m.note ? [quipOf(m.note), `${m.note.words}.`, m.note.did, m.note.wrong, secondPart(m.note)].filter(Boolean).join(' ') : `${m.coach.whatHappened} ${m.coach.advice}`);
+const moodOf = (m, mine) => (!mine ? null : ['blunder', 'mistake', 'miss'].includes(m.classification) ? 'heartbreak' : ['great', 'best'].includes(m.classification) ? 'hype' : null);
 
 function renderMoveList() {
   if (!state.analysis) return;
@@ -1559,7 +1617,8 @@ function renderMoveCell(m) {
 }
 
 function jumpToPly(ply, { keepPlaying = false, keepNarrating = false } = {}) {
-  if (!state.analysis) return;
+  if (!state.analysis || state.mode) return;
+  lineShow.token++;
   if (!keepPlaying) stopAutoPlay();
   if (!keepNarrating) stopNarration();
   const prevPly = state.ply;
@@ -1746,6 +1805,7 @@ function loadDrill(idx) {
 
 // --- Interactive Board Move Grading ---
 async function handleSquareClick(sqName) {
+  if (state.mode?.onTap?.(sqName)) return;
   if (!isInteractiveMode()) return;
 
   const fen = getDisplayFen();
@@ -1761,6 +1821,11 @@ async function handleSquareClick(sqName) {
 
     const legalMoves = chess.moves({ square: state.selectedSquare, verbose: true });
     const match = legalMoves.find((m) => m.to === sqName);
+    if (match && state.mode) {
+      state.selectedSquare = state.hintSquare = null;
+      state.mode.onMove(legalMoves.find((m) => m.to === sqName && (!m.promotion || m.promotion === 'q')) || match);
+      return;
+    }
     if (match) {
       await evaluateUserAttempt(chess, match);
       return;
@@ -2029,13 +2094,16 @@ async function runAnalysis(game, gameIndex = null) {
     });
 
     state.analysis = summary;
+    rememberMistakes(summary);
     el.moveSlider.max = String(summary.moves.length);
     el.moveSlider.value = '0';
     hideStatus();
+    if (state.mode) { state.ply = 0; }
     renderSummary();
     renderMoveList();
     renderPlanTab();
     renderDrillPills();
+    if (state.mode) return;
     loadWalkthroughMoment(0, { speakPrompt: false });
 
     if (state.activeTab === 'practice') {
@@ -2051,6 +2119,15 @@ async function runAnalysis(game, gameIndex = null) {
     hideStatus();
     showError(`Analysis failed: ${err.message}`);
   }
+}
+
+function showSalt() {
+  el.saltToggleBtn.textContent = state.salty ? '🏴‍☠️ Salty' : '😇 Clean';
+  el.saltToggleBtn.setAttribute('aria-pressed', String(state.salty));
+}
+function sayTurn() {
+  const m = state.analysis?.moves[state.ply - 1];
+  if (m) say(spokenNote(m), moodOf(m, m.color === state.analysis.game.userColor));
 }
 
 function applyBoardTheme(theme) {
@@ -2139,7 +2216,16 @@ function bindEvents() {
     }
   });
 
-  el.btnShowWhy?.addEventListener('click', playShowWhyPreview);
+  el.btnShowWhy?.addEventListener('click', () => showLine('best'));
+  el.btnExplain?.addEventListener('click', () => showLine('after'));
+  el.btnNextTurn?.addEventListener('click', () => { stopCalicoAudio(); jumpToPly(state.ply + 1); if (state.ply) sayTurn(); });
+  el.saltToggleBtn.addEventListener('click', () => {
+    state.salty = !state.salty;
+    localStorage.setItem('coach_salty', String(state.salty));
+    showSalt();
+    renderCurrentMoveNote();
+  });
+  showSalt();
 
   el.timeChart?.addEventListener('click', (e) => {
     if (!state.analysis) return;
@@ -2154,7 +2240,7 @@ function bindEvents() {
   el.blockOnBoard?.addEventListener('click', () => {
     if (!state.analysis) return;
     if (state.ply === 0) {
-      speakPirateLine(el.moveWhatHappened.textContent, 'best');
+      say(el.moveWhatHappened.textContent);
       return;
     }
     const m = state.analysis.moves[state.ply - 1];
@@ -2162,13 +2248,13 @@ function bindEvents() {
     el.blockOnBoard?.classList.add('active-beat');
     el.blockAdvice?.classList.remove('active-beat');
     renderTelestrator();
-    speakPirateLine(m?.coach?.whatHappened || el.moveWhatHappened.textContent, m?.classification || '');
+    say(el.moveWhatHappened.textContent);
   });
 
   el.blockAdvice?.addEventListener('click', () => {
     if (!state.analysis) return;
     if (state.ply === 0) {
-      speakPirateLine(el.moveAdviceBody.textContent, 'best');
+      say(el.moveAdviceBody.textContent);
       return;
     }
     const m = state.analysis.moves[state.ply - 1];
@@ -2176,7 +2262,7 @@ function bindEvents() {
     el.blockOnBoard?.classList.remove('active-beat');
     el.blockAdvice?.classList.add('active-beat');
     renderTelestrator();
-    speakPirateLine(m?.coach?.advice || el.moveAdviceBody.textContent, m?.classification || '');
+    say(el.moveAdviceBody.textContent);
   });
 
   el.moveSpeakTipBtn.addEventListener('click', () => {
@@ -2187,8 +2273,7 @@ function bindEvents() {
       return;
     }
     triggerTwoBeatVisuals(1300);
-    const m = state.analysis.moves[state.ply - 1];
-    playCalicoClip(getClipForMove(m), { force: true });
+    sayTurn();
   });
 
   el.btnVisuals.addEventListener('click', () => {
@@ -2247,6 +2332,7 @@ function bindEvents() {
   }, { passive: false });
 
   window.addEventListener('keydown', (e) => {
+    if (state.mode && e.key !== 'f') return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
     if (e.key === 'ArrowLeft') jumpToPly(state.ply - 1);
     else if (e.key === 'ArrowRight') jumpToPly(state.ply + 1);
@@ -2351,6 +2437,53 @@ function bindEvents() {
     loadDrill((state.drillIndex + 1) % len);
   });
 }
+
+const studio = createStudio({
+  state, el, say, warmUp, stopTalk: stopCalicoAudio, render: renderBoard, anim: buildMoveAnimations, sound: playWoodMoveSound,
+  makeEngine: () => new StockfishEngine('./vendor/stockfish.js'),
+  setMode(mode) {
+    stopAutoPlay();
+    stopNarration();
+    clearBeatChoreography();
+    lineShow.token++;
+    stopCalicoAudio();
+    state.mode = mode;
+    state.selectedSquare = state.hintSquare = state.customBoardFen = null;
+    el.btnExplain.classList.add('hidden');
+    el.btnShowWhy.classList.add('hidden');
+  },
+  card({ badge = 'Calico', tone = 'best', tag = '', title = '', body = '', advice = '', proof = '' }) {
+    el.moveBadge.className = `class-badge badge-${tone}`;
+    el.moveBadge.textContent = badge;
+    el.turnOwnerTag.textContent = tag;
+    el.moveTimeTag.textContent = '';
+    el.moveNoteTitle.textContent = title;
+    el.moveWhatHappened.textContent = body;
+    if (el.moveAdviceBody) {
+      el.moveAdviceBody.textContent = advice || 'Scan checks, captures, and loose targets first—then activate your laziest piece toward the center.';
+    }
+    if (el.sfProofStrip) {
+      el.sfProofStrip.textContent = proof || '';
+      el.sfProofStrip.classList.toggle('hidden', !proof);
+    }
+  },
+  review(pgn) {
+    openDeck('review');
+    const games = parsePastedInput(pgn, state.username);
+    return runAnalysis(games[0], null);
+  }
+});
+function openDeck(name) {
+  document.querySelectorAll('.deck-btn').forEach((b) => b.classList.toggle('active', b.dataset.deck === name));
+  document.body.dataset.deck = name;
+  if (name === 'review') {
+    studio.close();
+    state.flipped = state.currentGame?.userColor === 'b';
+    if (state.analysis) jumpToPly(state.ply);
+    else renderBoard();
+  } else studio.open(name);
+}
+document.querySelectorAll('.deck-btn').forEach((b) => b.addEventListener('click', () => openDeck(b.dataset.deck)));
 
 bindEvents();
 renderBoard();

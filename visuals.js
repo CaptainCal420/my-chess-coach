@@ -318,7 +318,7 @@ export function buildTelestratorSvg(entry, { flipped = false, userColor = 'w', p
 
   // --- 4. Beat 2: Captain Calico's Recommended Course (Electric Neon Emerald #00ff88 with Dark Casing!) ---
   if (phase === 'beat2') {
-    if (isUser && (isSlip || (entry.classification === 'good' && entry.winDrop >= 5)) && entry.bestUci?.length >= 4) {
+    if ((isSlip || (entry.classification === 'good' && entry.winDrop >= 5)) && entry.bestUci?.length >= 4) {
       const bFrom = entry.bestUci.slice(0, 2);
       const bTo = entry.bestUci.slice(2, 4);
       const bestCurve = buildTrimmedCurve(bFrom, bTo, flipped, { curvature: -0.22 });
@@ -366,4 +366,15 @@ export function buildTelestratorSvg(entry, { flipped = false, userColor = 'w', p
   }
 
   return defs + layers.join('\n') + '\n' + badges.join('\n');
+}
+
+/** Plain arrows and rings, for the playing, opening and puzzle boards. */
+const INK = { good: ['#00ff88', 'rgba(3, 24, 14, 0.94)'], bad: ['#ff2a55', 'rgba(26, 4, 10, 0.92)'], plain: ['#00e5ff', 'rgba(6, 18, 30, 0.92)'] };
+export function buildArrowsSvg({ arrows = [], rings = [] } = {}, flipped = false) {
+  return arrows.map(([from, to, tone = 'plain']) => {
+    const [core, casing] = INK[tone], c = buildTrimmedCurve(from, to, flipped, { curvature: 0.08 });
+    return `<g><path d="${c.d}" fill="none" stroke="${casing}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${c.approxLen}" stroke-dashoffset="${c.approxLen}" class="tele-draw-line" />
+      <path d="${c.d}" fill="none" stroke="${core}" stroke-width="5.6" stroke-linecap="round" stroke-dasharray="${c.approxLen}" stroke-dashoffset="${c.approxLen}" class="tele-draw-line" />
+      ${renderChevronHead(c.ex, c.ey, c.angleDeg, core, casing, 'tele-head-appear')}</g>`;
+  }).join('') + rings.map(([sq, tone = 'good']) => renderPerimeterRing(sq, flipped, INK[tone][0], tone === 'bad' ? 'danger' : 'pulse')).join('');
 }

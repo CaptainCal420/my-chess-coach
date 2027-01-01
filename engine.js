@@ -176,6 +176,38 @@ export class StockfishEngine {
     return run;
   }
 
+  /** The n best moves with White's score for each, best first. Used to pick a move that is good but human. */
+  candidates(fen, { n = 5, depth = 8 } = {}) {
+    const task = async () => {
+      await this.init();
+      const sign = (fen.split(' ')[1] || 'w') === 'w' ? 1 : -1;
+      return new Promise((resolve) => {
+        const found = new Map();
+        const finish = () => {
+          this._listeners.delete(onLine);
+          clearTimeout(guard);
+          this.worker.postMessage('setoption name MultiPV value 1');
+          resolve([...found.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v));
+        };
+        const onLine = (line) => {
+          const m = line.match(/\bdepth (\d+).*\bmultipv (\d+).*\bscore (cp|mate) (-?\d+).*\bpv (\S+)/);
+          if (m) {
+            const v = Number(m[4]);
+            found.set(Number(m[2]), { uci: m[5], score: m[3] === 'cp' ? v : (v > 0 ? 10000 - v * 10 : -10000 - v * 10), whiteCp: (m[3] === 'cp' ? v : (v > 0 ? 10000 : -10000)) * sign });
+          } else if (line.startsWith('bestmove ')) finish();
+        };
+        const guard = setTimeout(() => { this.stop(); finish(); }, 9000);
+        this._listeners.add(onLine);
+        this.worker.postMessage(`setoption name MultiPV value ${n}`);
+        this.worker.postMessage(`position fen ${fen}`);
+        this.worker.postMessage(`go depth ${depth}`);
+      });
+    };
+    const run = this._queue.then(task, task);
+    this._queue = run.catch(() => {});
+    return run;
+  }
+
   terminate() {
     if (this.worker) {
       this.worker.terminate();

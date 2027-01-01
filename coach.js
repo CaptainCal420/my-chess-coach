@@ -2,6 +2,8 @@
 // deep turn-by-turn plain-English chess coach, and localStorage pattern tracker.
 
 import { Chess } from './vendor/chess.js';
+import { Teller, followBook } from './explain.js';
+import { BOOK } from './openings-data.js';
 
 export const HISTORY_KEY = 'my_chess_coach_history_v1';
 
@@ -168,7 +170,7 @@ export function parsePastedInput(text, targetUsername = '') {
   const trimmed = (text || '').trim();
   if (!trimmed) throw new Error('Paste a Chess.com JSON game list or a PGN first.');
 
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+  if (/^(\{|\[\s*[{\]])/.test(trimmed)) { // a PGN starts with [ too, as in [White "..."]
     const parsed = JSON.parse(trimmed);
     const list = Array.isArray(parsed) ? parsed : (parsed.games || []);
     const games = list
@@ -271,7 +273,7 @@ export function pvToSanList(fen, pv, maxPlies = 6) {
   return out;
 }
 
-function classifyMove(winDrop, isBest, bestWasMate, playedMissedMate, { ply = 99, oppJustBlundered = false, moverWinBefore = 50, moverWinAfter = 50 } = {}) {
+export function classifyMove(winDrop, isBest, bestWasMate, playedMissedMate, { ply = 99, oppJustBlundered = false, moverWinBefore = 50, moverWinAfter = 50 } = {}) {
   if (ply <= 6 && winDrop <= 2.8) return 'book';
   if (oppJustBlundered && (isBest || winDrop <= 1.8) && moverWinAfter >= 58) return 'great';
   if (oppJustBlundered && winDrop >= 14 && moverWinBefore >= 60) return 'miss';
@@ -1132,6 +1134,8 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     b: { book: 0, great: 0, best: 0, excellent: 0, good: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 }
   };
 
+  const teller = new Teller();
+  const book = followBook(fens, verboseMoves.map((m) => m.san), BOOK);
   let prevOppBlundered = false;
   for (let i = 0; i < verboseMoves.length; i++) {
     const m = verboseMoves[i];
@@ -1155,8 +1159,8 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     const bestWasMate = before.whiteMate !== null && ((color === 'w' && before.whiteMate > 0) || (color === 'b' && before.whiteMate < 0));
     const playedMissedMate = bestWasMate && !(after.whiteMate !== null && ((color === 'w' && after.whiteMate > 0) || (color === 'b' && after.whiteMate < 0)));
 
-    const classification = classifyMove(winDrop, isBest, bestWasMate, playedMissedMate, {
-      ply: i + 1,
+    const inBook = i < book.depth && winDrop <= 7.5;
+    const classification = inBook ? 'book' : classifyMove(winDrop, isBest, bestWasMate, playedMissedMate, {
       oppJustBlundered: prevOppBlundered,
       moverWinBefore,
       moverWinAfter
@@ -1204,6 +1208,13 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     };
 
     entry.coach = generateCoachNote(entry, game.userColor);
+    entry.note = teller.note(entry, color === game.userColor, i ? verboseMoves[i - 1] : null);
+    if (entry.note && i === book.depth && i >= 1 && book.next.length) {
+      const known = book.next.slice(0, 3).join(', ');
+      entry.note.book = color === game.userColor
+        ? `This is where you left the known lines${book.name ? ` of the ${book.name}` : ''}. The book move${book.next.length > 1 ? 's here are' : ' here is'} ${known}.`
+        : `They've left the known lines here, so you're both on your own now. The usual move${book.next.length > 1 ? 's are' : ' is'} ${known}.`;
+    }
     moves.push(entry);
   }
 
@@ -1318,6 +1329,7 @@ export async function analyzeGame(game, engine, { depth = 12, onProgress = null,
     depth,
     startFen: fens[0],
     startEval: evals[0],
+    book,
     moves,
     whiteAccuracy,
     blackAccuracy,
@@ -1877,5 +1889,22 @@ export function getAggregatePatterns() {
       : 0,
     ranked,
     recent: history.slice(0, 8)
+  };
+}
+
+/** One move judged on its own, for games played here. Same shape as a move from analyzeGame. */
+export function judgeMove({ fenBefore, fenAfter, mv, before, after, ply, foeSlipped = false }) {
+  const color = mv.color;
+  const mine = (cp) => (color === 'w' ? cpToWinPct(cp) : 100 - cpToWinPct(cp));
+  const winDrop = Math.max(0, mine(before.whiteCp) - mine(after.whiteCp));
+  const uci = `${mv.from}${mv.to}${mv.promotion || ''}`;
+  const forMe = (m) => m !== null && (color === 'w' ? m > 0 : m < 0);
+  const classification = classifyMove(winDrop, before.bestMove === uci, forMe(before.whiteMate), forMe(before.whiteMate) && !forMe(after.whiteMate) && !mv.san.includes('#'), {
+    ply, oppJustBlundered: foeSlipped, moverWinBefore: mine(before.whiteCp), moverWinAfter: mine(after.whiteCp)
+  });
+  return {
+    ply, moveNumber: Math.ceil(ply / 2), color, san: mv.san, uci, from: mv.from, to: mv.to, piece: mv.piece, captured: mv.captured || null,
+    fenBefore, fenAfter, whiteCpBefore: before.whiteCp, whiteCpAfter: after.whiteCp, whiteMateBefore: before.whiteMate, whiteMateAfter: after.whiteMate,
+    winDrop, classification, bestUci: before.bestMove || '', pvBest: before.pv || [], pvAfterPlayed: after.pv || []
   };
 }
